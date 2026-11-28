@@ -45,8 +45,8 @@ func pageFragment(t *testing.T, srv *httptest.Server) map[string]json.RawMessage
 	t.Helper()
 	var opened string
 	open := func(u string) error { opened = u; return nil }
-	tok, err := RequestStepUpViaBrowser(context.Background(), srv.URL, "bearer", "promote",
-		"apps.privasys.org/x/storage-kek/v1", "abcd", 1, nil, open, io.Discard)
+	tok, err := RequestStepUpViaBrowserFor(context.Background(), srv.URL, "bearer", "", "app-policy",
+		"app:aa:policy", "abcd", 1, nil, open, io.Discard)
 	if err != nil || tok != "tok" {
 		t.Fatalf("step-up = %q, %v", tok, err)
 	}
@@ -108,8 +108,8 @@ func TestStepUpStopsWhenDeclined(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	_, err := RequestStepUpViaBrowser(context.Background(), srv.URL, "bearer", "promote",
-		"apps.privasys.org/x/storage-kek/v1", "abcd", 1, nil, nil, io.Discard)
+	_, err := RequestStepUpViaBrowserFor(context.Background(), srv.URL, "bearer", "", "app-policy",
+		"app:aa:policy", "abcd", 1, nil, nil, io.Discard)
 	if !errors.Is(err, ErrDeclined) || polls != 1 {
 		t.Errorf("err = %v after %d polls", err, polls)
 	}

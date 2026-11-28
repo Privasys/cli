@@ -276,18 +276,20 @@ func prepareManagerKey(ctx context.Context, client *api.Client, issuer, enclaveI
 		return nil, err
 	}
 	display := map[string]string{"app_name": "Enclave manager: " + enclaveName, "version": path.Base(release), "key_type": "manager data key"}
-	// The manager key's vaults, from the constellation the stage names (a
-	// control plane too old to name it: v1, as before).
-	var v2 *secrets.ApprovalV2
-	if cid := output.Str(staged, "constellation_id"); cid != "" {
-		dir, derr := client.VaultDirectoryAt(ctx, cid)
-		if derr != nil {
-			return nil, fmt.Errorf("the manager key's vaults: %w", derr)
-		}
-		t := secrets.KeyTarget{Handle: handle, Endpoints: dir.Endpoints, MRENCLAVE: dir.MRENCLAVE, AttServer: dir.AttestationServer}
-		if v2, err = promoteV2(ctx, issuer, audience, t, digest, policyVersion, display); err != nil {
-			return nil, err
-		}
+	// The manager key's vaults, from the constellation the stage names: its
+	// policy there says whether the promote takes a binding v2 approval.
+	cid := output.Str(staged, "constellation_id")
+	if cid == "" {
+		return nil, fmt.Errorf("the platform does not name the vaults of the manager key %s, so its policy cannot be read", handle)
+	}
+	dir, err := client.VaultDirectoryAt(ctx, cid)
+	if err != nil {
+		return nil, fmt.Errorf("the manager key's vaults: %w", err)
+	}
+	t := secrets.KeyTarget{Handle: handle, Endpoints: dir.Endpoints, MRENCLAVE: dir.MRENCLAVE, AttServer: dir.AttestationServer}
+	v2, err := promoteV2(ctx, issuer, audience, t, digest, policyVersion, display)
+	if err != nil {
+		return nil, err
 	}
 	return []*approvalOp{{
 		V2: v2,

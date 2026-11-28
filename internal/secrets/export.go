@@ -15,9 +15,10 @@ import (
 
 // Export retrieves a user-owned, Shamir-split secret from the vault
 // constellation and reconstructs it in memory. The owner authenticates with
-// their OIDC bearer plus a fresh, operation-bound WebAuthn step-up (driven via
-// p.Assert); each vault returns only its share, and the whole key is
-// reassembled here and returned to the caller. The material is never logged.
+// their OIDC bearer plus, when the key's policy gates ExportKey on a step-up,
+// a binding v2 approval made in the Privasys Wallet; each vault returns only
+// its share, and the whole key is reassembled here and returned to the
+// caller. The material is never logged.
 func Export(ctx context.Context, p ExportParams) ([]byte, *ExportResult, error) {
 	if len(p.Endpoints) == 0 {
 		return nil, nil, fmt.Errorf("no vault endpoints configured")
@@ -39,9 +40,9 @@ func Export(ctx context.Context, p ExportParams) ([]byte, *ExportResult, error) 
 	}
 
 	// The owner authenticates with their bearer; when the key's policy gates
-	// ExportKey on a WebAuthn step-up, swap in a fresh, operation-bound step-up
-	// token (which also carries the owner sub, so it satisfies the owner
-	// principal AND the OidcStepUp condition in one token).
+	// ExportKey on a step-up, swap in a fresh binding v2 approval token (which
+	// also carries the owner sub, so it satisfies the owner principal AND the
+	// OidcStepUp condition in one token).
 	authTok := p.Bearer
 	var bindingMembers []string // set for a binding v2 approval
 	if p.RequireStepUp {
@@ -61,24 +62,22 @@ func Export(ctx context.Context, p ExportParams) ([]byte, *ExportResult, error) 
 			return nil, nil, fmt.Errorf("get key info: %w", err)
 		}
 		policy, _, err := c.GetPolicy(ctx, p.Handle)
-		alwaysV2 := readsAllV2(ctx, c)
 		c.Close()
 		if err != nil {
 			return nil, nil, fmt.Errorf("get key policy: %w", err)
 		}
-		binding, err := BindingVersionOn(policy, vault.OpExportKey, alwaysV2)
+		binding, err := BindingVersion(policy, vault.OpExportKey)
 		if err != nil {
 			return nil, nil, err
 		}
-		actx := approvalContext{"key_type": string(info.KeyType)}
-		actx.name(p.DisplayName)
-		var stepTok string
 		if binding == 2 {
 			// Binding v2 names the constellation's members, read from the
 			// vaults themselves over pinned connections.
 			if p.Assert != nil {
 				return nil, nil, fmt.Errorf("an approval on binding v2 is made in the Privasys Wallet; the in-process authenticator cannot make one")
 			}
+			actx := approvalContext{"key_type": string(info.KeyType)}
+			actx.name(p.DisplayName)
 			ids, ierr := ConstellationIdentities(ctx, p.Endpoints, p.MRENCLAVE, p.AttServer, p.AttToken)
 			if ierr != nil {
 				return nil, nil, fmt.Errorf("read the vaults' identities: %w", ierr)
@@ -88,27 +87,15 @@ func Export(ctx context.Context, p ExportParams) ([]byte, *ExportResult, error) 
 				out = os.Stderr
 			}
 			bindingMembers = memberIDs(ids)
-			stepTok, err = RequestApprovalV2(ctx, p.Issuer, p.Bearer, ApprovalV2{
+			stepTok, err := RequestApprovalV2(ctx, p.Issuer, p.Bearer, ApprovalV2{
 				Operation: vault.BindExport, Handle: p.Handle, PolicyVersion: uint64(info.PolicyVersion),
 				Identities: ids, Audience: p.Audience, Context: actx,
 			}, p.Open, out)
-		} else if p.Assert != nil {
-			// In-process authenticator (E2E).
-			stepTok, err = requestExportStepUp(ctx, p.Issuer, p.Bearer, p.Audience, p.Handle, info.PolicyVersion, actx, p.Assert)
-		} else {
-			// Human owner: /begin pushes their wallet, which is where a
-			// Privasys Wallet credential can actually be approved.
-			out := p.Out
-			if out == nil {
-				out = os.Stderr
+			if err != nil {
+				return nil, nil, err
 			}
-			stepTok, err = RequestStepUpViaBrowserFor(ctx, p.Issuer, p.Bearer, p.Audience, "export",
-				p.Handle, "", info.PolicyVersion, actx, p.Open, out)
+			authTok = stepTok
 		}
-		if err != nil {
-			return nil, nil, err
-		}
-		authTok = stepTok
 	}
 
 	// Export shares as the owner and reconstruct. App volume DEKs are stored as

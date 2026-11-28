@@ -1235,8 +1235,8 @@ measurement (it would make the key unusable).`,
 					return fmt.Errorf("aborted")
 				}
 			}
-			// The key's own rule decides the approval: a v1 step-up, a
-			// binding-v2 approval of the exact new policy, or none.
+			// The key's own rule decides the approval: a binding v2 approval
+			// of the exact new policy, or none.
 			res, err := changeKeyPolicy(cmd, env, client, appID, keyPolicyChange{
 				summary: summary,
 				expect: func(current json.RawMessage) (json.RawMessage, error) {
@@ -1458,11 +1458,11 @@ func newVersionsPendingCmd() *cobra.Command {
 }
 
 // promoteWithStepUp promotes pendingID for (appID, vid). When the app's vault
-// key gates promote on an operation-bound WebAuthn step-up (VAULT_REQUIRE_STEPUP),
-// it drives the browser passkey ceremony and promotes with the resulting
-// operation-bound token as the bearer — the management-service forwards that
-// bearer to the vault, which recomputes the binding and releases the key.
-// Otherwise it promotes with the ordinary owner bearer.
+// key gates promote on an operation-bound step-up (its policy, read from its
+// vaults), it asks the owner for a binding v2 approval and promotes with the
+// resulting token as the bearer: the control plane forwards that bearer to the
+// vaults, which check the binding and release the key. Otherwise it promotes
+// with the ordinary owner bearer.
 func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, vid string, pendingID int) (map[string]interface{}, error) {
 	ctx := cmd.Context()
 	tgt, err := client.GetVaultExportTarget(ctx, appID)
@@ -1490,7 +1490,7 @@ func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, 
 	if err != nil {
 		return nil, err
 	}
-	// The key's own policy says whether its vaults take binding v2, which
+	// The key's own policy says whether promote takes an approval; binding v2
 	// names the constellation's members, read from the vaults themselves.
 	vaultTok, _ := auth.VaultTokenFor(ctx, env.Cfg.Issuer, audience)
 	attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
@@ -1499,16 +1499,14 @@ func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, 
 	if err != nil {
 		return nil, err
 	}
-	var stepTok string
-	if binding == 2 {
-		stepTok, err = secrets.RequestApprovalV2(ctx, env.Cfg.Issuer, bearer, secrets.ApprovalV2{
-			Operation: vault.BindPromote, Handle: tgt.Handle, Target: digest, PolicyVersion: uint64(policyVersion),
-			Identities: ids, Audience: audience, Context: actx,
-		}, secrets.OpenBrowser, cmd.ErrOrStderr())
-	} else {
-		stepTok, err = secrets.RequestStepUpViaBrowserFor(ctx, env.Cfg.Issuer, bearer, audience, "promote",
-			tgt.Handle, digest, policyVersion, actx, secrets.OpenBrowser, cmd.ErrOrStderr())
+	if binding == 0 {
+		// The key's policy asks for no step-up on promote: no approval.
+		return client.PromoteProfile(ctx, appID, vid, pendingID)
 	}
+	stepTok, err := secrets.RequestApprovalV2(ctx, env.Cfg.Issuer, bearer, secrets.ApprovalV2{
+		Operation: vault.BindPromote, Handle: tgt.Handle, Target: digest, PolicyVersion: uint64(policyVersion),
+		Identities: ids, Audience: audience, Context: actx,
+	}, secrets.OpenBrowser, cmd.ErrOrStderr())
 	if errors.Is(err, secrets.ErrDeclined) {
 		return nil, fmt.Errorf("%w: nothing was promoted", err)
 	}

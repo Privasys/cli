@@ -1020,11 +1020,10 @@ wallet: the approval names the exact vaults and build the key goes to.
 				return fmt.Errorf("renew keeps a threshold (ed25519) key's public key; use 'vault key rotate' for a %s key", keyType)
 			}
 			res, err := secrets.RenewThresholdKeyInVault(ctx, secrets.ThresholdRenewParams{
-				Issuer: env.Cfg.Issuer, Sub: sub, AttToken: attTok, Threshold: threshold,
+				Sub: sub, AttToken: attTok, Threshold: threshold,
 				Token: func(ctx context.Context, aud string) (string, error) {
 					return auth.VaultTokenFor(ctx, env.Cfg.Issuer, aud)
 				},
-				Out: cmd.ErrOrStderr(), Open: secrets.OpenBrowser,
 				DisplayName: vaultKeyDisplayName(ctx, client, vaultID, name),
 				ApproveV2: func(ctx context.Context, a secrets.ApprovalV2) (string, error) {
 					audience, err := vaultApprovalAudience(a.Audience)

@@ -48,7 +48,11 @@ type approvalOp struct {
 	// Admitted says the key already admits what was staged (the vaults
 	// accepted it without a promote): nothing to approve or carry out.
 	Admitted bool
-	// V2 is set when the key's vaults take binding v2: the approval to ask for.
+	// V2 is the binding v2 approval to ask for, set when the key's policy
+	// gates the operation on a step-up. Unset, the operation takes the plain
+	// operation approval (BatchEntry), which no vault checks a binding of: an
+	// app policy document, checked by the app's enclave, or a promote of a key
+	// whose policy asks for no step-up.
 	V2 *secrets.ApprovalV2
 	// Apply carries the operation out. It returns a note for the report.
 	Apply func(ctx context.Context, token string) (string, error)
@@ -297,8 +301,8 @@ func (r *approvalRun) approveAndApply(ctx context.Context, ops []*approvalOp) ([
 	return done, nil
 }
 
-// groupByAudience splits ops by audience, and by binding version (one batch is
-// v1 or v2), keeping their order.
+// groupByAudience splits ops by audience, and by kind of approval (one batch
+// is of binding v2 approvals or of plain ones), keeping their order.
 func groupByAudience(ops []*approvalOp) [][]*approvalOp {
 	var groups [][]*approvalOp
 	at := map[string]int{}
@@ -460,8 +464,8 @@ func (r *approvalRun) report(results []approvalResult) map[string]bool {
 	return failed
 }
 
-// readKeyApproval says whether a key's vaults take binding v2 for op, and with
-// which members. Tests replace it.
+// readKeyApproval says whether a key's policy gates op on a step-up (binding
+// 2, with the members' identities) or not (0). Tests replace it.
 var readKeyApproval = func(ctx context.Context, issuer, audience string, t secrets.KeyTarget, op vault.Operation) (int, []secrets.PinnedIdentity, error) {
 	t.Bearer, _ = auth.VaultTokenFor(ctx, issuer, audience)
 	t.AttToken, _ = auth.AccessTokenForAudience(ctx, issuer, "attestation-server")
@@ -469,8 +473,8 @@ var readKeyApproval = func(ctx context.Context, issuer, audience string, t secre
 	return binding, ids, err
 }
 
-// promoteV2 is the v2 approval of a promote when the key's vaults take v2, or
-// nil to approve on v1 as before.
+// promoteV2 is the binding v2 approval of a promote when the key's policy
+// gates promote on a step-up, or nil when it asks for none.
 func promoteV2(ctx context.Context, issuer, audience string, t secrets.KeyTarget, digest string, policyVersion uint64, display map[string]string) (*secrets.ApprovalV2, error) {
 	binding, ids, err := readKeyApproval(ctx, issuer, audience, t, vault.OpPromoteProfile)
 	if err != nil || binding != 2 {

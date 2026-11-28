@@ -65,11 +65,6 @@ func newSecretsCmd() *cobra.Command {
 	return c
 }
 
-// (The former walletStepUpApprover stub is gone: `secrets export` now drives
-// the same wallet-push ceremony as `apps versions promote` — see
-// secrets.RequestStepUpViaBrowser, which /begin backs with a push to the
-// owner's wallet.)
-
 func newSecretsCreateCmd() *cobra.Command {
 	var value, fromFile string
 	var randomBytes, threshold int

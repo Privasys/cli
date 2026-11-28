@@ -50,7 +50,7 @@ func TestCheckPolicyApproval(t *testing.T) {
 	}
 	cases := map[string]func(*api.PolicyApproval) (int, []string, uint64){
 		"other op":       func(p *api.PolicyApproval) (int, []string, uint64) { p.Operation = "export"; return 2, members, 4 },
-		"vaults on v1":   func(*api.PolicyApproval) (int, []string, uint64) { return 1, members, 4 },
+		"no step-up":     func(*api.PolicyApproval) (int, []string, uint64) { return 0, members, 4 },
 		"stale version":  func(*api.PolicyApproval) (int, []string, uint64) { return 2, members, 5 },
 		"other members":  func(*api.PolicyApproval) (int, []string, uint64) { return 2, []string{"m1", "m3"}, 4 },
 		"missing member": func(p *api.PolicyApproval) (int, []string, uint64) { p.Members = []string{"m1"}; return 2, members, 4 },

@@ -211,9 +211,10 @@ An expired secret cannot be renewed: its value can no longer be exported.`,
 			if homeTok, err = auth.VaultTokenFor(ctx, s.env.Cfg.Issuer, home.OIDCAudience); err != nil {
 				return err
 			}
-			// A secret on binding v2 vaults is renewed into its next
-			// generation, and the previous one is deleted with the owner's
-			// approval. Others keep today's path.
+			// A secret whose policy gates delete on a step-up is renewed
+			// into its next generation, and the previous one is deleted
+			// with the owner's binding v2 approval. A secret whose policy
+			// asks for no approval keeps the path below.
 			binding, _, _, err := secrets.KeyApproval(ctx, secrets.KeyTarget{Handle: info.Handle, Endpoints: home.Endpoints,
 				MRENCLAVE: home.MRENCLAVE, AttServer: home.AttestationServer, AttToken: s.attTok, Bearer: homeTok}, vault.OpDeleteKey)
 			if err != nil {

@@ -4,11 +4,15 @@
 package secrets
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 )
 
+// A step-up rule covering the operation means binding v2, whatever binding it
+// names; no step-up rule means no approval; a binding above 2 is refused.
 func TestBindingVersion(t *testing.T) {
 	rule := func(binding uint8, ops ...vault.Operation) vault.OperationRule {
 		return vault.OperationRule{Ops: ops, Requires: []vault.Condition{{OidcStepUp: &vault.OidcStepUpCond{OperationBound: true, Binding: binding}}}}
@@ -20,16 +24,26 @@ func TestBindingVersion(t *testing.T) {
 		want  int
 		err   bool
 	}{
-		"v2":             {[]vault.OperationRule{rule(2, vault.OpExportKey, vault.OpDeleteKey)}, vault.OpExportKey, 2, false},
-		"v1, older key":  {[]vault.OperationRule{rule(0, vault.OpExportKey)}, vault.OpExportKey, 1, false},
-		"no step-up":     {[]vault.OperationRule{plain}, vault.OpWrap, 0, false},
-		"another op":     {[]vault.OperationRule{rule(2, vault.OpDeleteKey)}, vault.OpExportKey, 0, false},
-		"rules disagree": {[]vault.OperationRule{rule(2, vault.OpExportKey), rule(0, vault.OpExportKey)}, vault.OpExportKey, 0, true},
-		"unknown":        {[]vault.OperationRule{rule(3, vault.OpExportKey)}, vault.OpExportKey, 0, true},
+		"v2":               {[]vault.OperationRule{rule(2, vault.OpExportKey, vault.OpDeleteKey)}, vault.OpExportKey, 2, false},
+		"no binding named": {[]vault.OperationRule{rule(0, vault.OpExportKey)}, vault.OpExportKey, 2, false},
+		"binding 1 named":  {[]vault.OperationRule{rule(1, vault.OpExportKey)}, vault.OpExportKey, 2, false},
+		"no step-up":       {[]vault.OperationRule{plain}, vault.OpWrap, 0, false},
+		"another op":       {[]vault.OperationRule{rule(2, vault.OpDeleteKey)}, vault.OpExportKey, 0, false},
+		"two rules":        {[]vault.OperationRule{rule(2, vault.OpExportKey), rule(0, vault.OpExportKey)}, vault.OpExportKey, 2, false},
+		"unknown":          {[]vault.OperationRule{rule(3, vault.OpExportKey)}, vault.OpExportKey, 0, true},
 	} {
 		got, err := BindingVersion(vault.KeyPolicy{Operations: c.rules}, c.op)
 		if (err != nil) != c.err || got != c.want {
 			t.Errorf("%s: got %d, %v", name, got, err)
 		}
+	}
+}
+
+// A key whose vaults are not named has no readable policy: that is an error,
+// never a guess at the approval it needs.
+func TestKeyApprovalWithoutVaultsIsAnError(t *testing.T) {
+	_, _, _, err := KeyApproval(context.Background(), KeyTarget{Handle: "users/x/k"}, vault.OpExportKey)
+	if !errors.Is(err, ErrPolicyUnreadable) {
+		t.Fatalf("err = %v", err)
 	}
 }

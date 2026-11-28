@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -150,11 +151,17 @@ func DestroyKeyInVault(ctx context.Context, p VaultOpParams) (deletedOn []string
 	if verr != nil {
 		return nil, verr
 	}
-	// A key whose policy gates DeleteKey on binding v2 is deleted with the
-	// owner's v2 approval, the same token on every member.
+	// A key whose policy gates DeleteKey on a step-up is deleted with the
+	// owner's binding v2 approval, the same token on every member. A key
+	// whose policy no member returns (one already deleted, or held by none)
+	// is asked to delete as the owner: the vaults refuse what needs an
+	// approval, and the read-back below decides.
 	tok := p.OwnerToken
 	binding, ids, policyVersion, err := KeyApproval(ctx, KeyTarget{Handle: p.Handle, Endpoints: p.Endpoints,
 		MRENCLAVE: p.MRENCLAVE, AttServer: p.AttServer, AttToken: p.AttToken, Bearer: p.OwnerToken}, vault.OpDeleteKey)
+	if errors.Is(err, ErrPolicyUnreadable) {
+		binding, err = 0, nil
+	}
 	if err != nil {
 		return nil, err
 	}

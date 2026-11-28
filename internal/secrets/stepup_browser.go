@@ -23,31 +23,11 @@ import (
 // caller always prints the URL too, so a launch failure is not fatal.
 type BrowserOpener func(rawURL string) error
 
-// RequestStepUpViaBrowser drives the operation-bound WebAuthn step-up and
-// returns the resulting operation-bound access token (amr:["webauthn"],
-// vault_op). It is the human counterpart to requestExportStepUp's
-// software-authenticator path.
-//
-// The CLI holds the owner bearer and drives /begin, which does two things: it
-// PUSHES the owner's Privasys Wallet (the usual approver — its credential is
-// held in-app, so no browser can reach it) and it returns the WebAuthn options
-// for the IdP-hosted ceremony page (the fallback for a genuine system passkey).
-// Whichever surface the owner uses POSTs the assertion to /complete; the IdP
-// stashes the issued token and the CLI collects it here by polling /token with
-// the same owner bearer. The name is historical — the wallet is the primary
-// path.
-//
-// operation is "promote", "export", or "policy-update" (idp-v0.3.32+; a
-// key-policy update — e.g. arming the acceptable-TCB set — with an honest
-// approval card). measurementDigestHex is the pending profile's
-// profile_binding_digest for promote (empty for export/policy-update). policyVersion
-// is the key's current policy version. Both are baked into the vault_op binding
-// server-side, so the token authorises this exact operation and nothing else.
 // approvalContext is advisory display context (app name, version, source,
 // key type) the initiator attaches so the approver's wallet/browser can show a
 // human-meaningful operation instead of a bare hex digest. It is NOT bound into
-// the vault_op binding — the vault enforces only the operation tuple — so it is
-// a convenience hint, never the security decision.
+// the operation's binding (the verifier enforces only the operation tuple), so
+// it is a convenience hint, never the security decision.
 type approvalContext map[string]string
 
 // name sets the display name the IdP puts in the wallet push body ("app_name",
@@ -58,12 +38,23 @@ func (c approvalContext) name(display string) {
 	}
 }
 
-func RequestStepUpViaBrowser(ctx context.Context, issuer, bearer, operation, handle, measurementDigestHex string, policyVersion uint32, actx approvalContext, open BrowserOpener, out io.Writer) (string, error) {
-	return RequestStepUpViaBrowserFor(ctx, issuer, bearer, "", operation, handle, measurementDigestHex, policyVersion, actx, open, out)
-}
-
-// RequestStepUpViaBrowserFor is RequestStepUpViaBrowser for vaults that accept
-// audience: the token is issued for it ("" = the IdP's default audience).
+// RequestStepUpViaBrowserFor asks the owner for a plain operation approval
+// and returns the resulting operation-bound access token (amr:["webauthn"],
+// vault_op over operation, handle, measurementDigestHex and policyVersion),
+// issued for audience ("" = the IdP's default audience).
+//
+// No vault takes this approval for an operation its policy gates: every vault
+// reads a step-up as binding v2 (RequestApprovalV2). It remains for what is
+// verified elsewhere or not at all: the "app-policy" document, which the app's
+// enclave checks, and a promote of a key whose policy asks for no step-up.
+//
+// The CLI holds the owner bearer and drives /begin, which PUSHES the owner's
+// Privasys Wallet (the usual approver: its credential is held in-app, so no
+// browser can reach it) and returns the WebAuthn options for the IdP-hosted
+// page (the fallback for a genuine system passkey). Whichever surface the
+// owner uses POSTs the assertion to /complete; the IdP stashes the issued
+// token and the CLI collects it by polling /token with the same bearer.
+// actx is advisory display context for the approval card, never bound.
 func RequestStepUpViaBrowserFor(ctx context.Context, issuer, bearer, audience, operation, handle, measurementDigestHex string, policyVersion uint32, actx approvalContext, open BrowserOpener, out io.Writer) (string, error) {
 	issuer = strings.TrimRight(issuer, "/")
 

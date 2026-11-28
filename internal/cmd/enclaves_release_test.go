@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Privasys/enclave-vaults-client/go/vault"
+
 	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/secrets"
@@ -75,6 +77,13 @@ func newFakeRoll(t *testing.T) *fakeRoll {
 	f := &fakeRoll{t: t, promoted: map[string]int{}, failOnce: map[string]bool{}, issued: map[string]string{}, admitted: map[string]bool{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
+	// The fake's keys ask for no step-up on promote unless a test then puts
+	// them on binding v2 (onV2): their promotes keep the plain approval.
+	prev := readKeyApproval
+	readKeyApproval = func(context.Context, string, string, secrets.KeyTarget, vault.Operation) (int, []secrets.PinnedIdentity, error) {
+		return 0, nil, nil
+	}
+	t.Cleanup(func() { readKeyApproval = prev })
 	return f
 }
 
@@ -182,7 +191,10 @@ func (f *fakeRoll) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		mgrAud := f.audiences["manager"]
 		f.mu.Unlock()
-		f.reply(w, map[string]interface{}{"handle": mgrHandle, "vaults": []interface{}{v, v}, "oidc_audience": mgrAud})
+		f.reply(w, map[string]interface{}{"handle": mgrHandle, "vaults": []interface{}{v, v}, "oidc_audience": mgrAud, "constellation_id": "con-1"})
+	case p == "/api/v1/vaults" && r.URL.Query().Get("constellation") == "con-1":
+		f.reply(w, map[string]interface{}{"constellation": map[string]string{"id": "con-1", "mrenclave": strings.Repeat("ab", 32)},
+			"vaults": []map[string]interface{}{{"host": "v1.test", "port": 8443}}})
 	case p == "/api/v1/admin/enclaves/enc-1/data-key/pending":
 		f.reply(w, map[string]interface{}{"handle": mgrHandle, "vaults": []interface{}{map[string]interface{}{"Pending": []interface{}{
 			map[string]interface{}{"id": 0, "profile": fakeProfile},

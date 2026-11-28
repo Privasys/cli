@@ -325,8 +325,8 @@ func findKeyVaults(ctx context.Context, env *Env, client *api.Client, handle, at
 }
 
 // directApproval is the approval the key's own UpdatePolicy rule asks for,
-// given to the vaults directly: none, a v1 "policy-update" step-up, or
-// binding v2 (update_policy_from where every member takes it).
+// given to the vaults directly: none, or binding v2 (update_policy_from where
+// every member takes it).
 func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handle, audience, vaultTok, attTok string,
 	plan secrets.DirectPlan, summary string) (secrets.DirectApproval, error) {
 	ctx := cmd.Context()
@@ -334,11 +334,12 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	if err := json.Unmarshal(plan.Current, &kp); err != nil {
 		return secrets.DirectApproval{}, fmt.Errorf("the key's policy: %w", err)
 	}
-	alwaysV2 := secrets.VaultsReadAllV2(ctx, secrets.KeyTarget{Handle: handle, Endpoints: dir.Endpoints,
-		MRENCLAVE: dir.MRENCLAVE, AttServer: dir.AttestationServer, AttToken: attTok, Bearer: vaultTok})
-	binding, err := secrets.BindingVersionOn(kp, vault.OpUpdatePolicy, alwaysV2)
+	binding, err := secrets.BindingVersion(kp, vault.OpUpdatePolicy)
 	if err != nil {
 		return secrets.DirectApproval{}, err
+	}
+	if binding == 0 {
+		return secrets.DirectApproval{Bearer: vaultTok}, nil
 	}
 	actx := map[string]string{"summary": summary, "change": summary}
 	switch {
@@ -356,17 +357,6 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	bearer, err := auth.AccessToken(ctx, env.Cfg.Issuer)
 	if err != nil {
 		return secrets.DirectApproval{}, err
-	}
-	switch binding {
-	case 0:
-		return secrets.DirectApproval{Bearer: vaultTok}, nil
-	case 1:
-		tok, err := secrets.RequestStepUpViaBrowserFor(ctx, env.Cfg.Issuer, bearer, audience, "policy-update",
-			handle, "", plan.Version, actx, secrets.OpenBrowser, cmd.ErrOrStderr())
-		if errors.Is(err, secrets.ErrDeclined) {
-			return secrets.DirectApproval{}, fmt.Errorf("%w: the policy was not changed", err)
-		}
-		return secrets.DirectApproval{Bearer: tok}, err
 	}
 	ids, err := secrets.ConstellationIdentities(ctx, dir.Endpoints, dir.MRENCLAVE, dir.AttestationServer, attTok)
 	if err != nil {

@@ -292,9 +292,10 @@ func userKeyPolicyJSON(issuer, sub string, exportable, v2 bool) json.RawMessage 
 const AppDEKGenerationSize = 16
 
 // ExportParams carries everything needed to export a user secret. Authn is the
-// owner OIDC bearer plus a fresh, operation-bound WebAuthn step-up (driven via
-// Assert); the key material is reconstructed from the vault shares in memory and
-// returned only to the caller (never logged or printed).
+// owner OIDC bearer plus, when the key's policy asks for one, a binding v2
+// approval made in the Privasys Wallet; the key material is reconstructed from
+// the vault shares in memory and returned only to the caller (never logged or
+// printed).
 type ExportParams struct {
 	Issuer        string   // IdP origin
 	Bearer        string   // the owner's access token, valid at the vaults (of Audience)
@@ -306,15 +307,16 @@ type ExportParams struct {
 	MRENCLAVE     string   // expected vault MRENCLAVE (hex)
 	AttServer     string   // attestation server verify endpoint
 	AttToken      string   // aud=attestation-server bearer for quote verification
-	RequireStepUp bool     // when set, drive an operation-bound WebAuthn step-up
+	RequireStepUp bool     // when set, read the key's policy and ask for the approval it names
 	// DisplayName names the key on the owner's approval, e.g. "secret home-1"
 	// or "app my-app". It travels in the wallet push, so it holds only names
 	// the owner gave, never a subject or key material.
 	DisplayName string
-	// Assert produces the WebAuthn step-up assertion in-process (the E2E
-	// software-authenticator path). Leave nil for a human owner: the step-up
-	// then runs the same wallet-push ceremony `apps versions promote` uses,
-	// reporting progress on Out.
+	// Assert marks a caller that cannot show the owner an approval (an agent,
+	// a test). A set Assert makes an export that needs an approval fail at
+	// once instead of waiting on the wallet; it is never called, since an
+	// in-process authenticator cannot make a binding v2 approval. Leave nil
+	// for a human owner, whose approval progress is reported on Out.
 	Assert StepUpAssertFunc
 	Out    io.Writer     // progress for the human ceremony (defaults to stderr)
 	Open   BrowserOpener // optional: open the system-passkey fallback page

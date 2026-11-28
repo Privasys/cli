@@ -7,8 +7,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"io"
-	"os"
 	"strconv"
 	"strings"
 
@@ -93,8 +91,7 @@ type RenewConstellation struct {
 
 // ThresholdRenewParams describes renewing a threshold key.
 type ThresholdRenewParams struct {
-	Issuer string
-	Sub    string
+	Sub string
 	// Token gives the owner's bearer for vaults of an audience: the old and
 	// the new vaults may accept different ones.
 	Token     TokenFor
@@ -108,11 +105,8 @@ type ThresholdRenewParams struct {
 	// vault wallet-card-test": owner-given names only, as it travels in the
 	// wallet push.
 	DisplayName string
-	Out         io.Writer
-	Open        BrowserOpener
-	// ApproveV2 asks the owner for a binding v2 approval (a.Audience is the
-	// home vaults' audience): used when the home vaults read every step-up
-	// as binding v2.
+	// ApproveV2 asks the owner for the binding v2 reshare approval (a.Audience
+	// is the home vaults' audience). Required: every renewal is approved.
 	ApproveV2 func(ctx context.Context, a ApprovalV2) (string, error)
 }
 
@@ -156,20 +150,16 @@ func RenewThresholdKeyInVault(ctx context.Context, p ThresholdRenewParams) (*Thr
 	if err != nil {
 		return nil, err
 	}
-	// Vaults without binding v1 approve the move with a binding v2 reshare
-	// naming their members; older vaults take the v1 approval.
-	homeDial := vault.DialOptions{VaultPolicy: homeVerify}
-	var homeIDs []PinnedIdentity
-	if VaultsReadAllV2(ctx, KeyTarget{Handle: handle, Endpoints: home.Endpoints, MRENCLAVE: home.MRENCLAVE,
-		AttServer: home.AttestationServer, AttToken: p.AttToken, Bearer: homeTok}) {
-		if p.ApproveV2 == nil {
-			return nil, fmt.Errorf("renewing %q needs the owner's approval in the Privasys Wallet", handle)
-		}
-		if homeIDs, err = ConstellationIdentities(ctx, home.Endpoints, home.MRENCLAVE, home.AttestationServer, p.AttToken); err != nil {
-			return nil, fmt.Errorf("read the vaults' identities: %w", err)
-		}
-		homeDial.BindingMembers = memberIDs(homeIDs)
+	// The move is approved with a binding v2 reshare naming the home vaults'
+	// members, read from the vaults themselves.
+	if p.ApproveV2 == nil {
+		return nil, fmt.Errorf("renewing %q needs the owner's approval in the Privasys Wallet", handle)
 	}
+	homeIDs, err := ConstellationIdentities(ctx, home.Endpoints, home.MRENCLAVE, home.AttestationServer, p.AttToken)
+	if err != nil {
+		return nil, fmt.Errorf("read the vaults' identities: %w", err)
+	}
+	homeDial := vault.DialOptions{VaultPolicy: homeVerify, BindingMembers: memberIDs(homeIDs)}
 	n := len(target.Endpoints)
 	t := p.Threshold
 	if t == 0 {
@@ -216,18 +206,8 @@ func RenewThresholdKeyInVault(ctx context.Context, p ThresholdRenewParams) (*Thr
 					"MRENCLAVE %s. Its public key does not change.", n, t, build, strings.ToLower(target.MRENCLAVE)),
 			}
 			actx.name(p.DisplayName)
-			if len(homeIDs) > 0 {
-				return p.ApproveV2(ctx, ApprovalV2{Operation: vault.BindReshare, Handle: handle, Target: a.ContextHex,
-					PolicyVersion: uint64(a.PolicyVersion), Identities: homeIDs, Audience: home.Audience, Context: actx})
-			}
-			out := p.Out
-			if out == nil {
-				out = os.Stderr
-			}
-			// The old vaults check the approval: it is issued for their
-			// audience.
-			return RequestStepUpViaBrowserFor(ctx, p.Issuer, homeTok, home.Audience, "reshare", handle, a.ContextHex,
-				a.PolicyVersion, actx, p.Open, out)
+			return p.ApproveV2(ctx, ApprovalV2{Operation: vault.BindReshare, Handle: handle, Target: a.ContextHex,
+				PolicyVersion: uint64(a.PolicyVersion), Identities: homeIDs, Audience: home.Audience, Context: actx})
 		},
 	})
 	if err != nil {
