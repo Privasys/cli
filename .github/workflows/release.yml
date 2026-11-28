@@ -76,3 +76,42 @@ jobs:
           # Classic PAT (public_repo) for the winget pull request from
           # Privasys/winget-pkgs to microsoft/winget-pkgs. Empty = winget skipped.
           WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+
+      # Microsoft's policy bot asks for its CLA on every winget pull request,
+      # not once per account. privasys-bot accepts it for Privasys, but only
+      # when that bot asked (the needsCLA template) on our own pull request
+      # for this tag, and only while license/cla is not already green. Our
+      # own script and the preinstalled gh, no third-party action.
+      - name: Accept Microsoft's CLA on the winget pull request
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then echo "No winget token: skipped."; exit 0; fi
+          repo=microsoft/winget-pkgs
+          head="privasys-cli-${TAG#v}"
+          policy="microsoft-github-policy-service[bot]"
+          pr=""
+          for _ in $(seq 1 20); do
+            pr=$(gh pr list -R "$repo" --head "$head" --author privasys-bot --state open --json number --jq '.[0].number // empty')
+            [ -n "$pr" ] && break
+            sleep 15
+          done
+          if [ -z "$pr" ]; then echo "::error::No open winget pull request for $head."; exit 1; fi
+          echo "winget pull request: https://github.com/$repo/pull/$pr"
+          sha=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid)
+          for _ in $(seq 1 40); do
+            cla=$(gh api "repos/$repo/commits/$sha/check-runs?check_name=license/cla" --jq '[.check_runs[] | select(.app.slug == "microsoft-github-policy-service") | .conclusion // ""][0] // ""')
+            if [ "$cla" = "success" ]; then echo "license/cla is green."; exit 0; fi
+            asked=$(gh api --paginate "repos/$repo/issues/$pr/comments" --jq ".[] | select(.user.login == \"$policy\" and (.body | contains(\"msftbot/needsCLA\"))) | .id" | head -n1)
+            agreed=$(gh api --paginate "repos/$repo/issues/$pr/comments" --jq '.[] | select(.user.login == "privasys-bot" and (.body | startswith("@microsoft-github-policy-service agree"))) | .id' | head -n1)
+            if [ -n "$asked" ] && [ -z "$agreed" ]; then
+              gh pr comment "$pr" -R "$repo" --body '@microsoft-github-policy-service agree company="Privasys"'
+              echo "Accepted the CLA for Privasys."
+            fi
+            sleep 15
+          done
+          echo "::error::license/cla is not green after 10 minutes on https://github.com/$repo/pull/$pr."
+          exit 1
