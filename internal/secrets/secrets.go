@@ -52,18 +52,18 @@ const grantPath = "/vault/key-creation-grant"
 // so these need not track every vault cutover. The 2-of-4 SGX constellation
 // across Paris + London.
 var DefaultEndpoints = []string{
-	"141.94.219.130:8579", "141.94.219.130:8580", // Paris
-	"198.244.201.58:8579", "198.244.201.58:8580", // London
+	"141.94.219.130:8607", "141.94.219.130:8608", // Paris
+	"198.244.201.58:8607", "198.244.201.58:8608", // London
 }
 
 const (
-	// Fallback pin (prod-v0.37.0, Paris+London 8579/8580). The directory is the
+	// Fallback pin (prod-v0.41.0, Paris+London 8607/8608). The directory is the
 	// source of truth; this is only used if /api/v1/vaults can't be reached.
 	// Keep it current with the ACTIVE constellation: a stale value still
 	// answers on the old ports but holds none of the live keys, so a stale
 	// fallback fails obscurely — "key not found" or a policy denial — instead
 	// of simply being unreachable.
-	DefaultMRENCLAVE = "56d750ed732327497c0424efa8f764a49d960bffc46f4b64490ea9cf5eaaf901"
+	DefaultMRENCLAVE = "3d0716e9746af05d49b48f9cb21c4c3bf99d0739a7c2d7e78edb0f90a3acf546"
 	DefaultAttServer = "https://as.privasys.org/verify"
 )
 
