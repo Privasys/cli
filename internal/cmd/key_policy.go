@@ -325,8 +325,9 @@ func findKeyVaults(ctx context.Context, env *Env, client *api.Client, handle, at
 }
 
 // directApproval is the approval the key's own UpdatePolicy rule asks for,
-// given to the vaults directly: none, or binding v2 (update_policy_from where
-// every member takes it).
+// given to the vaults directly: none, or binding v2. Either way the update is
+// an update_policy_from naming the members and the policy it replaces: the
+// vaults take no other.
 func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handle, audience, vaultTok, attTok string,
 	plan secrets.DirectPlan, summary string) (secrets.DirectApproval, error) {
 	ctx := cmd.Context()
@@ -338,8 +339,16 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	if err != nil {
 		return secrets.DirectApproval{}, err
 	}
+	replacedPD, err := vault.PolicyDigestJSON(plan.Current)
+	if err != nil {
+		return secrets.DirectApproval{}, err
+	}
+	ids, err := secrets.ConstellationIdentities(ctx, dir.Endpoints, dir.MRENCLAVE, dir.AttestationServer, attTok)
+	if err != nil {
+		return secrets.DirectApproval{}, fmt.Errorf("read the vaults' identities: %w", err)
+	}
 	if binding == 0 {
-		return secrets.DirectApproval{Bearer: vaultTok}, nil
+		return secrets.DirectApproval{Bearer: vaultTok, BindingMembers: secrets.MemberIDs(ids), ReplacedPD: replacedPD}, nil
 	}
 	actx := map[string]string{"summary": summary, "change": summary}
 	switch {
@@ -358,10 +367,6 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	if err != nil {
 		return secrets.DirectApproval{}, err
 	}
-	ids, err := secrets.ConstellationIdentities(ctx, dir.Endpoints, dir.MRENCLAVE, dir.AttestationServer, attTok)
-	if err != nil {
-		return secrets.DirectApproval{}, fmt.Errorf("read the vaults' identities: %w", err)
-	}
 	a, err := secrets.UpdatePolicyApproval(handle, uint64(plan.Version), ids, plan.Target, plan.Current, audience, actx)
 	if err != nil {
 		return secrets.DirectApproval{}, err
@@ -373,13 +378,5 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	if err != nil {
 		return secrets.DirectApproval{}, err
 	}
-	out := secrets.DirectApproval{Bearer: tok, BindingMembers: secrets.MemberIDs(ids)}
-	if a.Operation == vault.BindUpdatePolicyFrom {
-		pd, err := vault.PolicyDigestJSON(plan.Current)
-		if err != nil {
-			return secrets.DirectApproval{}, err
-		}
-		out.ReplacedPD = pd
-	}
-	return out, nil
+	return secrets.DirectApproval{Bearer: tok, BindingMembers: secrets.MemberIDs(ids), ReplacedPD: replacedPD}, nil
 }

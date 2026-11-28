@@ -176,11 +176,7 @@ func ApplyDirect(ctx context.Context, d *api.VaultDirectory, attTok, handle stri
 			out[ep] = derr
 			continue
 		}
-		if a.ReplacedPD != "" {
-			_, out[ep] = c.UpdatePolicyRawFrom(ctx, handle, p.Target, a.ReplacedPD)
-		} else {
-			_, out[ep] = c.UpdatePolicyRaw(ctx, handle, p.Target)
-		}
+		_, out[ep] = c.UpdatePolicyRawFrom(ctx, handle, p.Target, a.ReplacedPD)
 		c.Close()
 	}
 	return out

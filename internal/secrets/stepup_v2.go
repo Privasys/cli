@@ -309,42 +309,27 @@ func (a ApprovalV2) members() []string {
 
 // UpdatePolicyApproval builds the approval of newPolicy (as given) replacing
 // currentPolicy (as GetPolicyRaw returned it from the members) on handle, with
-// the target computed here from the policies. Where every member advertises
-// update_policy_from (formats §5.3), it is that form, which also binds the
-// policy replaced; otherwise update_policy.
+// the target computed here from the policies. It is always update_policy_from
+// (formats §5.3), which also binds the policy replaced: the vaults take no
+// other policy update.
 func UpdatePolicyApproval(handle string, policyVersion uint64, ids []PinnedIdentity, newPolicy, currentPolicy json.RawMessage,
 	audience string, context map[string]string) (ApprovalV2, error) {
-	a := ApprovalV2{Operation: vault.BindUpdatePolicy, Handle: handle, PolicyVersion: policyVersion,
-		Identities: ids, NewPolicy: newPolicy, Audience: audience, Context: context}
 	newPD, err := vault.PolicyDigestJSON(newPolicy)
 	if err != nil {
 		return ApprovalV2{}, fmt.Errorf("the new policy: %w", err)
 	}
-	a.Target = newPD
-	if UpdatePolicyFromOn(ids) {
-		curPD, err := vault.PolicyDigestJSON(currentPolicy)
-		if err != nil {
-			return ApprovalV2{}, fmt.Errorf("the current policy: %w", err)
-		}
-		if a.Target, err = vault.UpdatePolicyFromTarget(curPD, newPD); err != nil {
-			return ApprovalV2{}, err
-		}
-		a.Operation, a.CurrentPolicy = vault.BindUpdatePolicyFrom, currentPolicy
+	curPD, err := vault.PolicyDigestJSON(currentPolicy)
+	if err != nil {
+		return ApprovalV2{}, fmt.Errorf("the current policy: %w", err)
 	}
+	target, err := vault.UpdatePolicyFromTarget(curPD, newPD)
+	if err != nil {
+		return ApprovalV2{}, err
+	}
+	a := ApprovalV2{Operation: vault.BindUpdatePolicyFrom, Handle: handle, PolicyVersion: policyVersion,
+		Identities: ids, NewPolicy: newPolicy, CurrentPolicy: currentPolicy, Target: target,
+		Audience: audience, Context: context}
 	return a, a.check()
-}
-
-// UpdatePolicyFromOn says every member advertises update_policy_from.
-func UpdatePolicyFromOn(ids []PinnedIdentity) bool {
-	if len(ids) == 0 {
-		return false
-	}
-	for _, id := range ids {
-		if !id.Has(vault.CapabilityUpdatePolicyFrom) {
-			return false
-		}
-	}
-	return true
 }
 
 // checkPolicies checks the policies an approval carries and that its target
