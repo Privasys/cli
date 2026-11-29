@@ -2534,6 +2534,9 @@ Two shapes, which combine:
 			if !clear && data == "" && !anyAttested && len(platforms) == 0 && attestationServer == "" {
 				return fmt.Errorf("provide --data <json|@file>, --any-attested with --platform, or --clear")
 			}
+			if clear && (data != "" || anyAttested || len(platforms) > 0 || attestationServer != "") {
+				return fmt.Errorf("--clear removes the allowed callers; it cannot be combined with --data, --any-attested, --platform or --attestation-server")
+			}
 			env, err := loadEnv(cmd)
 			if err != nil {
 				return err
