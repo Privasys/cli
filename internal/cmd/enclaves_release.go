@@ -34,13 +34,16 @@ func newEnclavesPromoteReleaseCmd() *cobra.Command {
 		Short: "Approve every key on a host for a runtime release, with one approval",
 		Long: `Before a host rolls to a new runtime release, every key on it must admit the
 release's measurements. This stages each one for the release and promotes them
-all under ONE wallet approval: the manager /data key, the key of every app on
-the enclave, and their registry credentials.
+all: the manager /data key, the key of every app on the enclave, and their
+registry credentials. The keys whose policy asks for a step-up on promote are
+approved together under ONE wallet approval; a key whose policy asks for none
+is promoted on your own sign-in, with no approval, after the others are
+approved.
 
 The approval lasts 5 minutes from the moment it starts, so the promotes run in
 parallel once you approve. The command exits non-zero unless every key was
 promoted: do not swap the boot disk otherwise. After a partial failure it offers
-a new approval for the keys left.
+to try again for the keys left.
 
   --release     the release tag (or its https URL) the host is rolling to
   --dry-run     list the operations a real run would carry out, changing

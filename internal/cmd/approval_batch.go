@@ -140,47 +140,50 @@ func (r *approvalRun) Run(ctx context.Context) error {
 				needed = append(needed, op)
 			}
 		}
+		if len(needed) > 0 {
+			if !r.OneByOne && len(needed) > secrets.MaxBatchEntries {
+				return fmt.Errorf("%d operations exceed the %d one approval may cover: leave some out, or use --one-by-one", len(needed), secrets.MaxBatchEntries)
+			}
+			applied, err := r.approveAndApply(ctx, needed)
+			if errors.Is(err, secrets.ErrDeclined) {
+				// The owner said no: report what one-by-one already did, offer
+				// nothing. The promotes that need no approval were not carried
+				// out either.
+				if len(applied) > 0 {
+					r.report(append(results, applied...))
+				}
+				return err
+			}
+			if err != nil {
+				return err
+			}
+			results = append(results, applied...)
+		}
+		// The promotes that need no approval go last, once every approval has
+		// been given, so a decline or a refused approval leaves them untouched
+		// too and "nothing was promoted" stays true.
 		if len(unapproved) > 0 {
+			if r.Refresh != nil {
+				if err := r.Refresh(ctx); err != nil {
+					return err
+				}
+			}
 			applied, err := r.applyUnapproved(ctx, unapproved)
 			if err != nil {
 				return err
 			}
 			results = append(results, applied...)
 		}
-		if len(needed) == 0 {
-			failed := r.report(results)
-			if len(failed) == 0 {
-				return nil
-			}
-			summary := fmt.Errorf("%d of %d operations failed; do not continue until every one has succeeded", len(failed), len(results))
-			ok, askErr := r.Ask(fmt.Sprintf("Try the %d left again?", len(failed)))
-			if askErr != nil || !ok {
-				return summary
-			}
-			left = failed
-			continue
-		}
-		if !r.OneByOne && len(needed) > secrets.MaxBatchEntries {
-			return fmt.Errorf("%d operations exceed the %d one approval may cover: leave some out, or use --one-by-one", len(needed), secrets.MaxBatchEntries)
-		}
-		applied, err := r.approveAndApply(ctx, needed)
-		if errors.Is(err, secrets.ErrDeclined) {
-			// The owner said no: report what one-by-one already did, offer nothing.
-			if len(applied) > 0 {
-				r.report(append(results, applied...))
-			}
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		results = append(results, applied...)
 		failed := r.report(results)
 		if len(failed) == 0 {
 			return nil
 		}
 		summary := fmt.Errorf("%d of %d operations failed; do not continue until every one has succeeded", len(failed), len(results))
-		ok, askErr := r.Ask(fmt.Sprintf("Start a new approval for the %d left?", len(failed)))
+		prompt := fmt.Sprintf("Try the %d left again?", len(failed))
+		if len(needed) > 0 {
+			prompt = fmt.Sprintf("Start a new approval for the %d left?", len(failed))
+		}
+		ok, askErr := r.Ask(prompt)
 		if askErr != nil || !ok {
 			return summary
 		}
@@ -218,7 +221,7 @@ func (r *approvalRun) preview(ctx context.Context) error {
 	if len(problems) > 0 {
 		return fmt.Errorf("%d could not be listed:\n%s", len(problems), strings.Join(problems, "\n"))
 	}
-	fmt.Fprintf(r.Out, "\n%s: a real run would approve %d operations\n", r.Label, len(ops))
+	fmt.Fprintf(r.Out, "\n%s: a real run would carry out %d operations (those whose key asks for a step-up under one approval)\n", r.Label, len(ops))
 	for _, op := range ops {
 		fmt.Fprintf(r.Out, "\n  %s\n", op.Kind)
 		for _, field := range [][2]string{{"enclave", op.Enclave}, {"app", op.App}, {"version id", op.Version}, {"handle", op.Handle}} {

@@ -42,8 +42,11 @@ type fakeRoll struct {
 	failOnce   map[string]bool   // handles whose next promote fails
 	failStageB bool
 	admitted   map[string]bool // stages the vaults accept without a promote
-	noBatch    bool
-	tamper     bool
+	// stepUp lists keys whose vaults gate promote on a step-up: the owner's
+	// bearer alone is refused there.
+	stepUp  map[string]bool
+	noBatch bool
+	tamper  bool
 	// The owner declines on the phone: the whole batch, or one single approval.
 	declineBatch  bool
 	declineSingle string
@@ -114,7 +117,7 @@ func (f *fakeRoll) promote(w http.ResponseWriter, handle, token string, ok inter
 	// A key with no step-up is promoted on the owner's own bearer; any other
 	// carries the token issued for it.
 	if want := f.issued[handle]; want == "" {
-		if token != "admin" {
+		if token != "admin" || f.stepUp[handle] {
 			f.t.Errorf("the promote of %s, which needs no approval, carried %q instead of the owner's bearer", handle, token)
 		}
 	} else if tokenVaultOp(token) != want {
@@ -755,5 +758,51 @@ func TestATamperedAnswerChangesNothing(t *testing.T) {
 	}
 	if len(uploaded) != 0 {
 		t.Errorf("uploaded %v", uploaded)
+	}
+}
+
+// A promote that needs no approval is carried out only after the approvals:
+// when the owner declines, it is left untouched, so "nothing was promoted"
+// is true.
+func TestADeclineLeavesThePromotesThatNeedNoApprovalUntouched(t *testing.T) {
+	f := newFakeRoll(t)
+	f.declineBatch = true
+	promoted := false
+	var out bytes.Buffer
+	run := &approvalRun{Label: "Mixed", Issuer: f.srv.URL, Parallel: 2, Out: &out,
+		Bearer: func(context.Context) (string, error) { return "owner", nil }, Ask: neverAsk(t),
+		Targets: []approvalTarget{{Name: "mixed", Prepare: func(context.Context) ([]*approvalOp, error) {
+			return []*approvalOp{
+				{BatchEntry: secrets.BatchEntry{Operation: "app-policy", Handle: "app:aa:policy", MeasurementDigest: fakeDigest, PolicyVersion: 5},
+					Audience: "aud", Name: "aa", Kind: "app policy",
+					Apply: func(context.Context, string) (string, error) {
+						t.Error("a declined policy was applied")
+						return "", nil
+					}},
+				{BatchEntry: secrets.BatchEntry{Operation: "promote", Handle: "apps.privasys.org/cc/storage-kek/v1"},
+					Audience: "aud", Name: "cc", Kind: "app key",
+					Apply: func(context.Context, string) (string, error) { promoted = true; return "ok", nil }},
+			}, nil
+		}}},
+	}
+	err := run.Run(context.Background())
+	if !errors.Is(err, secrets.ErrDeclined) || !strings.Contains(err.Error(), "nothing was promoted or changed") {
+		t.Fatalf("err = %v\n%s", err, out.String())
+	}
+	if promoted {
+		t.Error("a promote that needs no approval ran before the declined approval")
+	}
+}
+
+// A key whose policy cannot be read is never promoted on the bearer: the run
+// stops before anything is promoted.
+func TestAnUnreadablePolicyPromotesNothing(t *testing.T) {
+	f := newFakeRoll(t)
+	readKeyApproval = func(context.Context, string, string, secrets.KeyTarget, vault.Operation) (int, []secrets.PinnedIdentity, error) {
+		return 0, nil, secrets.ErrPolicyUnreadable
+	}
+	_, err := f.run(t, declined, nil)
+	if err == nil || len(f.promoted) != 0 || len(f.begins) != 0 {
+		t.Fatalf("err = %v, promoted %v, approvals %v", err, f.promoted, f.begins)
 	}
 }
