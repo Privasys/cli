@@ -33,7 +33,7 @@ Every vault must hold the same policy before anything changes. After the
 change each vault is read back. If some vaults took it and others did not,
 running the same command again finishes the change on the others only.`,
 	}
-	c.AddCommand(newKeyPolicyRetireRuntimeCmd(), newKeyPolicyTCBCmd())
+	c.AddCommand(newKeyPolicyRetireRuntimeCmd(), newKeyPolicyTCBCmd(), newKeyPolicyAddHolderCmd())
 	return c
 }
 
@@ -379,4 +379,38 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 		return secrets.DirectApproval{}, err
 	}
 	return secrets.DirectApproval{Bearer: tok, BindingMembers: secrets.MemberIDs(ids), ReplacedPD: replacedPD}, nil
+}
+
+func newKeyPolicyAddHolderCmd() *cobra.Command {
+	var holder string
+	var ops []string
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "add-holder <key-handle> --holder <holder-id> [--op DeleteKey ...]",
+		Short: "Require a pinned wallet holder's phone approval for some operations (dev)",
+		Long: `Adds a pinned wallet holder to the key's policy, in a manager slot, and
+makes every rule that lets a person perform one of the named operations also
+require that holder's phone approval, which the vaults verify themselves.
+The key's existing conditions stay.
+
+In development: only vaults from vault-v0.47.0 check holders (dev-v0.48.0).
+Older vaults refuse the new policy and nothing changes.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			env, client, err := keyPolicyEnv(cmd)
+			if err != nil {
+				return err
+			}
+			summary := fmt.Sprintf("Require wallet holder %s… to approve %s", holder[:min(12, len(holder))], strings.Join(ops, ", "))
+			return directKeyPolicyChange(cmd, env, client, args[0], summary, yes,
+				func(cur json.RawMessage) (json.RawMessage, error) {
+					return secrets.ExpectHolderApprovals(cur, holder, ops)
+				}, nil)
+		},
+	}
+	cmd.Flags().StringVar(&holder, "holder", "", "the holder id (64 hex digits)")
+	cmd.Flags().StringArrayVar(&ops, "op", []string{"DeleteKey"}, "an operation the holder must approve (repeatable)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "skip the confirmation prompt")
+	_ = cmd.MarkFlagRequired("holder")
+	return cmd
 }
