@@ -155,6 +155,10 @@ func (r *approvalRun) Run(ctx context.Context) error {
 				return err
 			}
 			if err != nil {
+				// Say what was carried out before the error, if anything was.
+				if len(applied) > 0 {
+					r.report(append(results, applied...))
+				}
 				return err
 			}
 			results = append(results, applied...)
@@ -163,13 +167,19 @@ func (r *approvalRun) Run(ctx context.Context) error {
 		// been given, so a decline or a refused approval leaves them untouched
 		// too and "nothing was promoted" stays true.
 		if len(unapproved) > 0 {
+			var err error
 			if r.Refresh != nil {
-				if err := r.Refresh(ctx); err != nil {
-					return err
-				}
+				err = r.Refresh(ctx)
 			}
-			applied, err := r.applyUnapproved(ctx, unapproved)
+			var applied []approvalResult
+			if err == nil {
+				applied, err = r.applyUnapproved(ctx, unapproved)
+			}
 			if err != nil {
+				// The approved operations already ran: say so before the error.
+				if len(results) > 0 {
+					r.report(results)
+				}
 				return err
 			}
 			results = append(results, applied...)

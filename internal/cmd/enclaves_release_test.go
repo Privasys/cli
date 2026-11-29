@@ -42,11 +42,8 @@ type fakeRoll struct {
 	failOnce   map[string]bool   // handles whose next promote fails
 	failStageB bool
 	admitted   map[string]bool // stages the vaults accept without a promote
-	// stepUp lists keys whose vaults gate promote on a step-up: the owner's
-	// bearer alone is refused there.
-	stepUp  map[string]bool
-	noBatch bool
-	tamper  bool
+	noBatch    bool
+	tamper     bool
 	// The owner declines on the phone: the whole batch, or one single approval.
 	declineBatch  bool
 	declineSingle string
@@ -117,7 +114,7 @@ func (f *fakeRoll) promote(w http.ResponseWriter, handle, token string, ok inter
 	// A key with no step-up is promoted on the owner's own bearer; any other
 	// carries the token issued for it.
 	if want := f.issued[handle]; want == "" {
-		if token != "admin" || f.stepUp[handle] {
+		if token != "admin" {
 			f.t.Errorf("the promote of %s, which needs no approval, carried %q instead of the owner's bearer", handle, token)
 		}
 	} else if tokenVaultOp(token) != want {
@@ -804,5 +801,39 @@ func TestAnUnreadablePolicyPromotesNothing(t *testing.T) {
 	_, err := f.run(t, declined, nil)
 	if err == nil || len(f.promoted) != 0 || len(f.begins) != 0 {
 		t.Fatalf("err = %v, promoted %v, approvals %v", err, f.promoted, f.begins)
+	}
+}
+
+// In a run that mixes both, the approved operation is carried out first and
+// the promote that needs no approval after it, on the owner's bearer.
+func TestApprovedOperationsRunBeforeThePromotesThatNeedNone(t *testing.T) {
+	f := newFakeRoll(t)
+	var mu sync.Mutex
+	var order []string
+	record := func(what string) func(context.Context, string) (string, error) {
+		return func(_ context.Context, token string) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			order = append(order, what+" "+token)
+			return "ok", nil
+		}
+	}
+	var out bytes.Buffer
+	run := &approvalRun{Label: "Mixed", Issuer: f.srv.URL, Parallel: 2, Out: &out,
+		Bearer: func(context.Context) (string, error) { return "owner", nil }, Ask: neverAsk(t),
+		Targets: []approvalTarget{{Name: "mixed", Prepare: func(context.Context) ([]*approvalOp, error) {
+			return []*approvalOp{
+				{BatchEntry: secrets.BatchEntry{Operation: "app-policy", Handle: "app:aa:policy", MeasurementDigest: fakeDigest, PolicyVersion: 5},
+					Audience: "aud", Name: "aa", Kind: "app policy", Apply: record("policy")},
+				{BatchEntry: secrets.BatchEntry{Operation: "promote", Handle: "apps.privasys.org/cc/storage-kek/v1"},
+					Audience: "aud", Name: "cc", Kind: "app key", Apply: record("promote")},
+			}, nil
+		}}},
+	}
+	if err := run.Run(context.Background()); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if len(order) != 2 || !strings.HasPrefix(order[0], "policy ") || order[0] == "policy owner" || order[1] != "promote owner" {
+		t.Fatalf("order %v", order)
 	}
 }
