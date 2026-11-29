@@ -49,10 +49,10 @@ type approvalOp struct {
 	// accepted it without a promote): nothing to approve or carry out.
 	Admitted bool
 	// V2 is the binding v2 approval to ask for, set when the key's policy
-	// gates the operation on a step-up. Unset, the operation takes the plain
-	// operation approval (BatchEntry), which no vault checks a binding of: an
-	// app policy document, checked by the app's enclave, or a promote of a key
-	// whose policy asks for no step-up.
+	// gates the operation on a step-up. Unset on a promote, the key asks for
+	// none and the promote is carried out on the owner's bearer with no
+	// approval; unset on an app policy document, the plain approval
+	// (BatchEntry) is asked for, which the app's enclave checks.
 	V2 *secrets.ApprovalV2
 	// Apply carries the operation out. It returns a note for the report.
 	Apply func(ctx context.Context, token string) (string, error)
@@ -125,18 +125,40 @@ func (r *approvalRun) Run(ctx context.Context) error {
 			return nil
 		}
 		// A key that already admits the release needs no tap and is not a failure.
-		var needed []*approvalOp
+		// A promote on a key whose policy asks for no step-up needs no tap
+		// either: its vaults take the owner's own bearer, so it is carried out
+		// with that, and the wallet is not asked for an approval nobody checks.
+		var needed, unapproved []*approvalOp
 		var results []approvalResult
 		for _, op := range ops {
-			if op.Admitted {
+			switch {
+			case op.Admitted:
 				results = append(results, approvalResult{op: op, note: "already admits it, nothing to approve"})
-			} else {
+			case needsNoApproval(op):
+				unapproved = append(unapproved, op)
+			default:
 				needed = append(needed, op)
 			}
 		}
+		if len(unapproved) > 0 {
+			applied, err := r.applyUnapproved(ctx, unapproved)
+			if err != nil {
+				return err
+			}
+			results = append(results, applied...)
+		}
 		if len(needed) == 0 {
-			r.report(results)
-			return nil
+			failed := r.report(results)
+			if len(failed) == 0 {
+				return nil
+			}
+			summary := fmt.Errorf("%d of %d operations failed; do not continue until every one has succeeded", len(failed), len(results))
+			ok, askErr := r.Ask(fmt.Sprintf("Try the %d left again?", len(failed)))
+			if askErr != nil || !ok {
+				return summary
+			}
+			left = failed
+			continue
 		}
 		if !r.OneByOne && len(needed) > secrets.MaxBatchEntries {
 			return fmt.Errorf("%d operations exceed the %d one approval may cover: leave some out, or use --one-by-one", len(needed), secrets.MaxBatchEntries)
@@ -402,6 +424,33 @@ func (r *approvalRun) applyOneByOne(ctx context.Context, ops []*approvalOp) ([]a
 		}
 		results[i].note, results[i].err = op.Apply(ctx, token)
 	}
+	return results, nil
+}
+
+// needsNoApproval says op is a vault promote on a key whose policy asks for no
+// step-up (no binding v2 approval was built for it). Any other operation
+// without one, an app policy document, keeps its approval: the app's enclave
+// checks it.
+func needsNoApproval(op *approvalOp) bool {
+	return op.V2 == nil && op.Operation == "promote"
+}
+
+// applyUnapproved carries out operations that need no approval, with the
+// owner's own bearer.
+func (r *approvalRun) applyUnapproved(ctx context.Context, ops []*approvalOp) ([]approvalResult, error) {
+	bearer, err := r.Bearer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]approvalResult, len(ops))
+	r.forEach(len(ops), func(i int) {
+		results[i] = approvalResult{op: ops[i]}
+		note, err := ops[i].Apply(ctx, bearer)
+		if err == nil {
+			note = "no approval needed (the key asks for none); " + note
+		}
+		results[i].note, results[i].err = note, err
+	})
 	return results, nil
 }
 

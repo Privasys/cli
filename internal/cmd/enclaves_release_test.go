@@ -111,7 +111,13 @@ func tokenVaultOp(tok string) string {
 func (f *fakeRoll) promote(w http.ResponseWriter, handle, token string, ok interface{}) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if want := f.issued[handle]; want == "" || tokenVaultOp(token) != want {
+	// A key with no step-up is promoted on the owner's own bearer; any other
+	// carries the token issued for it.
+	if want := f.issued[handle]; want == "" {
+		if token != "admin" {
+			f.t.Errorf("the promote of %s, which needs no approval, carried %q instead of the owner's bearer", handle, token)
+		}
+	} else if tokenVaultOp(token) != want {
 		f.t.Errorf("the promote of %s carried a token for another operation", handle)
 	}
 	if f.failOnce[handle] {
@@ -353,94 +359,6 @@ func neverAsk(t *testing.T) func(string) (bool, error) {
 	}
 }
 
-func TestADeclinedBatchStopsTheRoll(t *testing.T) {
-	f := newFakeRoll(t)
-	f.declineBatch = true
-	out, err := f.run(t, neverAsk(t), nil)
-	if !errors.Is(err, secrets.ErrDeclined) || !strings.Contains(err.Error(), "nothing was promoted") {
-		t.Fatalf("err = %v\n%s", err, out)
-	}
-	if len(f.promoted) != 0 || len(f.begins) != 1 {
-		t.Errorf("promoted %v after %d approvals", f.promoted, len(f.begins))
-	}
-}
-
-func TestADeclineOneByOneStopsAtThatKey(t *testing.T) {
-	f := newFakeRoll(t)
-	f.declineSingle = aHandle
-	out, err := f.run(t, neverAsk(t), func(r *approvalRun) { r.OneByOne = true })
-	if !errors.Is(err, secrets.ErrDeclined) {
-		t.Fatalf("err = %v\n%s", err, out)
-	}
-	// The manager key comes first and was approved before the decline.
-	if f.promoted[mgrHandle] != 1 || len(f.promoted) != 1 {
-		t.Errorf("promoted %v", f.promoted)
-	}
-	if f.singles != 2 {
-		t.Errorf("%d approvals asked, want 2", f.singles)
-	}
-	if !strings.Contains(out, "ok") || !strings.Contains(err.Error(), "the 1 before it were carried out") {
-		t.Errorf("the report does not say what was done: %v\n%s", err, out)
-	}
-}
-
-func TestPromoteReleaseUnderOneApproval(t *testing.T) {
-	f := newFakeRoll(t)
-	out, err := f.run(t, declined, nil)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if len(f.begins) != 1 || len(f.begins[0]) != 4 {
-		t.Fatalf("approvals: %v", f.begins)
-	}
-	for _, h := range []string{mgrHandle, aHandle, bHandle, bCred} {
-		if f.promoted[h] != 1 {
-			t.Errorf("%s promoted %d times", h, f.promoted[h])
-		}
-	}
-	// Each app is staged once, for the release, on the version it runs.
-	sort.Strings(f.stages)
-	want := []string{"/api/v1/apps/app-a/versions/ver-a2/stage enc-1 tdx-v9", "/api/v1/apps/app-b/versions/ver-b/stage enc-1 tdx-v9"}
-	if strings.Join(f.stages, "|") != strings.Join(want, "|") {
-		t.Errorf("stages: %v", f.stages)
-	}
-	if f.singles != 0 {
-		t.Errorf("%d single approvals", f.singles)
-	}
-}
-
-// Keys on vaults of different audiences get one approval each, and each batch
-// asks for its own audience, the manager key's included.
-func TestOneApprovalPerAudience(t *testing.T) {
-	auth.SetPlatformAudience("privasys-platform-test")
-	defer auth.SetPlatformAudience(auth.PlatformAudience)
-	f := newFakeRoll(t)
-	f.audiences = map[string]string{"app-a": "privasys-platform-test", "app-b": "privasys-platform-other", "manager": "privasys-platform-other"}
-	out, err := f.run(t, declined, nil)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if len(f.begins) != 2 {
-		t.Fatalf("approvals: %v (audiences %v)", f.begins, f.batchAuds)
-	}
-	got := map[string]string{}
-	for i, hs := range f.begins {
-		for _, h := range hs {
-			got[h] = f.batchAuds[i]
-		}
-	}
-	want := map[string]string{mgrHandle: "privasys-platform-other", aHandle: "privasys-platform-test",
-		bHandle: "privasys-platform-other", bCred: "privasys-platform-other"}
-	for h, aud := range want {
-		if got[h] != aud {
-			t.Errorf("%s approved for %q, want %q", h, got[h], aud)
-		}
-		if f.promoted[h] != 1 {
-			t.Errorf("%s promoted %d times", h, f.promoted[h])
-		}
-	}
-}
-
 // The test platform never asks for a production approval: a key still on
 // production-audience vaults is refused before anything is staged.
 func TestTheTestPlatformNeverAsksForAProductionApproval(t *testing.T) {
@@ -462,74 +380,6 @@ func TestTheTestPlatformNeverAsksForAProductionApproval(t *testing.T) {
 	}
 	if a, err := vaultApprovalAudience(""); a != "privasys-platform-test" || err != nil {
 		t.Errorf("unreported audience: %q, %v", a, err)
-	}
-}
-
-func TestPartialFailureReportsEveryEntryAndFailsTheRun(t *testing.T) {
-	f := newFakeRoll(t)
-	f.failOnce[bCred] = true
-	out, err := f.run(t, declined, nil)
-	if err == nil || !strings.Contains(err.Error(), "1 of 4") {
-		t.Fatalf("err = %v", err)
-	}
-	if !strings.Contains(out, "FAILED registry credential") || strings.Count(out, "  ok ") != 3 {
-		t.Errorf("report:\n%s", out)
-	}
-}
-
-func TestANewApprovalCoversOnlyWhatIsLeft(t *testing.T) {
-	f := newFakeRoll(t)
-	f.failOnce[aHandle] = true
-	asked := 0
-	out, err := f.run(t, func(string) (bool, error) { asked++; return true, nil }, nil)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if asked != 1 || len(f.begins) != 2 || strings.Join(f.begins[1], ",") != aHandle {
-		t.Fatalf("asked %d, approvals %v", asked, f.begins)
-	}
-	if f.promoted[aHandle] != 1 || f.promoted[bHandle] != 1 {
-		t.Errorf("promoted: %v", f.promoted)
-	}
-	// Only the app that failed is staged again.
-	if n := len(f.stages); n != 3 {
-		t.Errorf("%d stages: %v", n, f.stages)
-	}
-}
-
-// An app's key that went through is not approved again with its credential.
-func TestARetryLeavesOutTheOtherKeyOfTheSameApp(t *testing.T) {
-	f := newFakeRoll(t)
-	f.failOnce[bCred] = true
-	out, err := f.run(t, func(string) (bool, error) { return true, nil }, nil)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if len(f.begins) != 2 || strings.Join(f.begins[1], ",") != bCred {
-		t.Fatalf("approvals %v", f.begins)
-	}
-	if f.promoted[bHandle] != 1 || f.promoted[bCred] != 1 {
-		t.Errorf("promoted: %v", f.promoted)
-	}
-}
-
-// A key that already admits the release (the host already runs it, or a retry
-// re-staged it) is reported, needs no tap and is not a failure.
-func TestAKeyThatAlreadyAdmitsTheReleaseNeedsNoApproval(t *testing.T) {
-	f := newFakeRoll(t)
-	f.admitted[mgrHandle], f.admitted[aHandle], f.admitted[bHandle] = true, true, true
-	out, err := f.run(t, declined, nil)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if len(f.begins) != 1 || strings.Join(f.begins[0], ",") != bCred {
-		t.Fatalf("approvals %v", f.begins)
-	}
-	if len(f.promoted) != 1 || f.promoted[bCred] != 1 {
-		t.Errorf("promoted %v", f.promoted)
-	}
-	if n := strings.Count(out, "already admits it"); n != 3 {
-		t.Errorf("%d keys reported as already admitting:\n%s", n, out)
 	}
 }
 
@@ -600,30 +450,6 @@ func TestDryRunOfPreparedOperationsShowsTheirBinding(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the dry run lacks %q:\n%s", want, out.String())
 		}
-	}
-}
-
-func TestOneByOneIsTheFallbackWhenBatchesAreNotOffered(t *testing.T) {
-	f := newFakeRoll(t)
-	f.noBatch = true
-	out, err := f.run(t, declined, nil)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if f.singles != 4 || len(f.promoted) != 4 {
-		t.Errorf("%d single approvals, promoted %v", f.singles, f.promoted)
-	}
-}
-
-func TestATamperedAnswerPromotesNothing(t *testing.T) {
-	f := newFakeRoll(t)
-	f.tamper = true
-	_, err := f.run(t, declined, nil)
-	if err == nil || !strings.Contains(err.Error(), "refusing the batch") {
-		t.Fatalf("err = %v", err)
-	}
-	if len(f.promoted) != 0 {
-		t.Errorf("promoted %v", f.promoted)
 	}
 }
 
@@ -739,5 +565,195 @@ func TestSeveralPoliciesUnderOneApproval(t *testing.T) {
 		if tokenVaultOp(uploaded[id]) != f.issued[handle] {
 			t.Errorf("%s was uploaded with another entry's token", id)
 		}
+	}
+}
+
+// A key whose policy asks for no step-up on promote is promoted on the
+// owner's own bearer: the wallet is not asked for an approval no vault checks.
+func TestKeysWithNoStepUpArePromotedWithoutAnApproval(t *testing.T) {
+	f := newFakeRoll(t)
+	out, err := f.run(t, declined, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(f.begins) != 0 || f.singles != 0 {
+		t.Fatalf("asked for approvals: %v, %d singles", f.begins, f.singles)
+	}
+	for _, h := range []string{mgrHandle, aHandle, bHandle, bCred} {
+		if f.promoted[h] != 1 {
+			t.Errorf("%s promoted %d times", h, f.promoted[h])
+		}
+	}
+	if n := strings.Count(out, "no approval needed"); n != 4 {
+		t.Errorf("%d keys reported as needing no approval:\n%s", n, out)
+	}
+	// Each app is staged once, for the release, on the version it runs.
+	sort.Strings(f.stages)
+	want := []string{"/api/v1/apps/app-a/versions/ver-a2/stage enc-1 tdx-v9", "/api/v1/apps/app-b/versions/ver-b/stage enc-1 tdx-v9"}
+	if strings.Join(f.stages, "|") != strings.Join(want, "|") {
+		t.Errorf("stages: %v", f.stages)
+	}
+}
+
+func TestPartialFailureReportsEveryEntryAndFailsTheRun(t *testing.T) {
+	f := newFakeRoll(t)
+	f.failOnce[bCred] = true
+	out, err := f.run(t, declined, nil)
+	if err == nil || !strings.Contains(err.Error(), "1 of 4") {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(out, "FAILED registry credential") || strings.Count(out, "  ok ") != 3 {
+		t.Errorf("report:\n%s", out)
+	}
+}
+
+// A retry prepares and promotes only what is left: the app that failed is
+// staged again, the other is not, and its other key is not promoted twice.
+func TestARetryCoversOnlyWhatIsLeft(t *testing.T) {
+	f := newFakeRoll(t)
+	f.failOnce[aHandle] = true
+	asked := 0
+	out, err := f.run(t, func(string) (bool, error) { asked++; return true, nil }, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if asked != 1 || len(f.begins) != 0 {
+		t.Fatalf("asked %d, approvals %v", asked, f.begins)
+	}
+	if f.promoted[aHandle] != 1 || f.promoted[bHandle] != 1 || f.promoted[mgrHandle] != 1 {
+		t.Errorf("promoted: %v", f.promoted)
+	}
+	if n := len(f.stages); n != 3 {
+		t.Errorf("%d stages: %v", n, f.stages)
+	}
+}
+
+func TestARetryLeavesOutTheOtherKeyOfTheSameApp(t *testing.T) {
+	f := newFakeRoll(t)
+	f.failOnce[bCred] = true
+	out, err := f.run(t, func(string) (bool, error) { return true, nil }, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if f.promoted[bHandle] != 1 || f.promoted[bCred] != 1 {
+		t.Errorf("promoted: %v", f.promoted)
+	}
+}
+
+// A key that already admits the release (the host already runs it, or a retry
+// re-staged it) is reported, needs nothing and is not a failure.
+func TestAKeyThatAlreadyAdmitsTheReleaseIsNotPromoted(t *testing.T) {
+	f := newFakeRoll(t)
+	f.admitted[mgrHandle], f.admitted[aHandle], f.admitted[bHandle] = true, true, true
+	out, err := f.run(t, declined, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(f.begins) != 0 || len(f.promoted) != 1 || f.promoted[bCred] != 1 {
+		t.Errorf("approvals %v, promoted %v", f.begins, f.promoted)
+	}
+	if n := strings.Count(out, "already admits it"); n != 3 {
+		t.Errorf("%d keys reported as already admitting:\n%s", n, out)
+	}
+}
+
+// policyRun approves two app policies, which keep their approval, through the
+// fake identity provider. It returns the token each app's policy was uploaded
+// with.
+func policyRun(t *testing.T, f *fakeRoll, mutate func(*approvalRun)) (map[string]string, string, error) {
+	t.Helper()
+	var mu sync.Mutex
+	uploaded := map[string]string{}
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(r.URL.Path, "/")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/policy") && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"seq": 4, "document": map[string]interface{}{"owners": []string{"s1"}}})
+		case strings.HasSuffix(r.URL.Path, "/policy"):
+			var env struct {
+				Token string `json:"approval_token"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&env)
+			mu.Lock()
+			uploaded[parts[4]] = env.Token
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"delivered": true})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]string{"name": parts[len(parts)-1]})
+		}
+	}))
+	t.Cleanup(platform.Close)
+	client := api.New(platform.URL, "owner")
+	var targets []approvalTarget
+	for _, id := range policyApps {
+		id := id
+		targets = append(targets, approvalTarget{Name: id, Prepare: func(ctx context.Context) ([]*approvalOp, error) {
+			return preparePolicy(ctx, client, id, policyChange{App: id})
+		}})
+	}
+	var out bytes.Buffer
+	run := &approvalRun{Label: "Policies of 2 apps", Issuer: f.srv.URL, Targets: targets, Parallel: 2, Out: &out,
+		Bearer: func(context.Context) (string, error) { return "owner", nil }, Ask: declined}
+	if mutate != nil {
+		mutate(run)
+	}
+	err := run.Run(context.Background())
+	return uploaded, out.String(), err
+}
+
+var policyApps = []string{"11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"}
+
+func policyHandle(id string) string { return "app:" + strings.ReplaceAll(id, "-", "") + ":policy" }
+
+func TestADeclinedBatchChangesNothing(t *testing.T) {
+	f := newFakeRoll(t)
+	f.declineBatch = true
+	uploaded, out, err := policyRun(t, f, nil)
+	if !errors.Is(err, secrets.ErrDeclined) || !strings.Contains(err.Error(), "nothing was promoted or changed") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if len(uploaded) != 0 || len(f.begins) != 1 {
+		t.Errorf("uploaded %v after %d approvals", uploaded, len(f.begins))
+	}
+}
+
+func TestADeclineOneByOneStopsAtThatOperation(t *testing.T) {
+	f := newFakeRoll(t)
+	f.declineSingle = policyHandle(policyApps[1])
+	uploaded, out, err := policyRun(t, f, func(r *approvalRun) { r.OneByOne = true; r.Parallel = 1 })
+	if !errors.Is(err, secrets.ErrDeclined) || !strings.Contains(err.Error(), "the 1 before it were carried out") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if len(uploaded) != 1 || f.singles != 2 {
+		t.Errorf("uploaded %v, %d approvals asked", uploaded, f.singles)
+	}
+}
+
+func TestOneByOneIsTheFallbackWhenBatchesAreNotOffered(t *testing.T) {
+	f := newFakeRoll(t)
+	f.noBatch = true
+	uploaded, out, err := policyRun(t, f, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if f.singles != 2 || len(uploaded) != 2 {
+		t.Errorf("%d single approvals, uploaded %v", f.singles, uploaded)
+	}
+	for _, id := range policyApps {
+		if tokenVaultOp(uploaded[id]) != f.issued[policyHandle(id)] {
+			t.Errorf("%s was uploaded with another operation's token", id)
+		}
+	}
+}
+
+func TestATamperedAnswerChangesNothing(t *testing.T) {
+	f := newFakeRoll(t)
+	f.tamper = true
+	uploaded, _, err := policyRun(t, f, nil)
+	if err == nil || !strings.Contains(err.Error(), "refusing the batch") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(uploaded) != 0 {
+		t.Errorf("uploaded %v", uploaded)
 	}
 }
