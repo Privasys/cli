@@ -143,19 +143,28 @@ func TestConfirmSurfacesToolIsTwoPhase(t *testing.T) {
 }
 
 func TestAllowedCallersDocument(t *testing.T) {
-	doc, err := allowedCallersDocument(`[{"app_id":"a"}]`, true, []string{"p1"})
+	doc, err := allowedCallersDocument(`[{"app_id":"a"}]`, true, []string{"p1"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(doc) != `{"entries":[{"app_id":"a"},{"app_id":"*"}],"platforms":["p1"]}` {
 		t.Errorf("doc = %s", doc)
 	}
-	if _, err := allowedCallersDocument("", true, nil); err == nil || !strings.Contains(err.Error(), "platform") {
+	if _, err := allowedCallersDocument("", true, nil, ""); err == nil || !strings.Contains(err.Error(), "platform") {
 		t.Errorf("any_attested without platforms must be refused, got %v", err)
 	}
-	doc, err = allowedCallersDocument(`{"entries":[],"platforms":["p0"]}`, true, []string{"p1"})
+	doc, err = allowedCallersDocument(`{"entries":[],"platforms":["p0"]}`, true, []string{"p1"}, "")
 	if err != nil || string(doc) != `{"entries":[{"app_id":"*"}],"platforms":["p0","p1"]}` {
 		t.Errorf("document form: %s, %v", doc, err)
+	}
+	// The owner's attestation server survives a document and is set by the argument.
+	doc, err = allowedCallersDocument(`{"entries":[{"app_id":"a"}],"attestation_server":"https://as.one.example/v"}`, false, nil, "")
+	if err != nil || string(doc) != `{"entries":[{"app_id":"a"}],"attestation_server":"https://as.one.example/v"}` {
+		t.Errorf("server from the document: %s, %v", doc, err)
+	}
+	doc, err = allowedCallersDocument(`[{"app_id":"a"}]`, false, nil, "https://as.two.example/v")
+	if err != nil || string(doc) != `{"entries":[{"app_id":"a"}],"attestation_server":"https://as.two.example/v"}` {
+		t.Errorf("server from the argument: %s, %v", doc, err)
 	}
 }
 

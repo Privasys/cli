@@ -2485,6 +2485,7 @@ func newAppsAllowedCallersCmd() *cobra.Command {
 	var data string
 	var clear, anyAttested bool
 	var platforms []string
+	var attestationServer string
 	cmd := &cobra.Command{
 		Use:   "allowed-callers <app-id>",
 		Short: "Set which attested apps are recognised as callers over ingress mutual RA-TLS",
@@ -2520,10 +2521,17 @@ Two shapes, which combine:
   --platform      platform identity callers may run on (hex, as
                   "privasys attest" reports it; repeatable). Enforced on every
                   caller's quote, pinned ones included.
+  --attestation-server  your own attestation server (https URL): the callers'
+                  quotes are verified there instead of by the Privasys
+                  verifier, so you do not have to trust it. It must answer
+                  the Privasys attestation server API and be reachable on a
+                  public host name; it receives no credential. To keep
+                  Privasys out of the decision entirely, sign the policy
+                  ("privasys apps policy approve").
   --clear         remove the ingress restriction (server-auth only)`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !clear && data == "" && !anyAttested && len(platforms) == 0 {
+			if !clear && data == "" && !anyAttested && len(platforms) == 0 && attestationServer == "" {
 				return fmt.Errorf("provide --data <json|@file>, --any-attested with --platform, or --clear")
 			}
 			env, err := loadEnv(cmd)
@@ -2541,7 +2549,7 @@ Two shapes, which combine:
 			}
 			var callers json.RawMessage
 			if !clear {
-				doc, err := allowedCallersDocument(data, anyAttested, platforms)
+				doc, err := allowedCallersDocument(data, anyAttested, platforms, attestationServer)
 				if err != nil {
 					return err
 				}
@@ -2564,17 +2572,20 @@ Two shapes, which combine:
 	cmd.Flags().StringVar(&data, "data", "", "allowed-caller JSON (or @file)")
 	cmd.Flags().BoolVar(&anyAttested, "any-attested", false, "admit any attested app (needs --platform)")
 	cmd.Flags().StringArrayVar(&platforms, "platform", nil, "platform identity callers may run on (hex; repeatable)")
+	cmd.Flags().StringVar(&attestationServer, "attestation-server", "", "your own attestation server (https URL) for the callers' quotes")
 	cmd.Flags().BoolVar(&clear, "clear", false, "remove the ingress restriction")
 	return cmd
 }
 
 // allowedCallersDocument composes the {"entries":[...],"platforms":[...]}
-// document from --data (an entry array or a document), --any-attested and
-// --platform, so the flags and a hand-written file mean the same thing.
-func allowedCallersDocument(data string, anyAttested bool, platforms []string) (json.RawMessage, error) {
+// document from --data (an entry array or a document), --any-attested,
+// --platform and --attestation-server, so the flags and a hand-written file
+// mean the same thing.
+func allowedCallersDocument(data string, anyAttested bool, platforms []string, attestationServer string) (json.RawMessage, error) {
 	doc := struct {
-		Entries   []json.RawMessage `json:"entries"`
-		Platforms []string          `json:"platforms,omitempty"`
+		Entries           []json.RawMessage `json:"entries"`
+		Platforms         []string          `json:"platforms,omitempty"`
+		AttestationServer string            `json:"attestation_server,omitempty"`
 	}{Entries: []json.RawMessage{}}
 	if data != "" {
 		b, err := parseJSONDataArg(data)
@@ -2595,6 +2606,9 @@ func allowedCallersDocument(data string, anyAttested bool, platforms []string) (
 		doc.Entries = append(doc.Entries, json.RawMessage(`{"app_id":"*"}`))
 	}
 	doc.Platforms = append(doc.Platforms, platforms...)
+	if attestationServer != "" {
+		doc.AttestationServer = attestationServer
+	}
 	// The wildcard needs platforms, whether they came from --platform or
 	// from the document; the server refuses it without them too, but say it
 	// here in the words of the flags.

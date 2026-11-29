@@ -11,13 +11,15 @@ import (
 )
 
 // allowedCallersDocument composes the {"entries":[...],"platforms":[...]}
-// document from 'callers' (an entry array or a document), any_attested and
-// platforms. It mirrors the CLI's --data / --any-attested / --platform, so a
-// tool call and the flags mean the same thing.
-func allowedCallersDocument(callers string, anyAttested bool, platforms []string) (json.RawMessage, error) {
+// document from 'callers' (an entry array or a document), any_attested,
+// platforms and attestation_server. It mirrors the CLI's --data /
+// --any-attested / --platform / --attestation-server, so a tool call and the
+// flags mean the same thing.
+func allowedCallersDocument(callers string, anyAttested bool, platforms []string, attestationServer string) (json.RawMessage, error) {
 	doc := struct {
-		Entries   []json.RawMessage `json:"entries"`
-		Platforms []string          `json:"platforms,omitempty"`
+		Entries           []json.RawMessage `json:"entries"`
+		Platforms         []string          `json:"platforms,omitempty"`
+		AttestationServer string            `json:"attestation_server,omitempty"`
 	}{Entries: []json.RawMessage{}}
 	if s := strings.TrimSpace(callers); s != "" {
 		var entries []json.RawMessage
@@ -31,6 +33,9 @@ func allowedCallersDocument(callers string, anyAttested bool, platforms []string
 		doc.Entries = append(doc.Entries, json.RawMessage(`{"app_id":"*"}`))
 	}
 	doc.Platforms = append(doc.Platforms, platforms...)
+	if attestationServer != "" {
+		doc.AttestationServer = attestationServer
+	}
 	// The server refuses the wildcard without platforms too; say it here in
 	// the words of the tool.
 	if anyAttested && len(doc.Platforms) == 0 {

@@ -427,7 +427,8 @@ func platformTools() []tool {
 				"(entries {app_id, measurements, required_oids}; {\"app_id\":\"<uuid>\"} alone pins the caller's current measurement, and breaks when it redeploys or its host rolls), " +
 				"and ANY ATTESTED app (any_attested:true), which admits every caller whose evidence verifies and names an app, so the app decides what to do with an unknown caller. " +
 				"any_attested is honoured only with 'platforms': a quote proves a genuine TEE, not whose, so the machines callers may run on are what make it trustworthy. " +
-				"'platforms' are hex platform ids as attest reports them, and are enforced on every caller, pinned ones included. clear:true removes the restriction, which lets any caller in.",
+				"'platforms' are hex platform ids as attest reports them, and are enforced on every caller, pinned ones included. " +
+				"attestation_server names the owner's own attestation server (https URL on a public host, answering the Privasys attestation server API): the callers' quotes are then verified there instead of by the Privasys verifier, and it receives no credential. clear:true removes the restriction, which lets any caller in.",
 			Schema: obj(map[string]interface{}{
 				"app_id":       strProp("the app id"),
 				"callers":      strProp("allowed-caller JSON: an entry array, or {\"entries\":[...],\"platforms\":[...]}; omit when using clear"),
@@ -436,7 +437,8 @@ func platformTools() []tool {
 					"type": "array", "items": map[string]interface{}{"type": "string"},
 					"description": "hex platform ids callers may run on (as attest reports them); required with any_attested",
 				},
-				"clear": boolProp("remove the ingress restriction"),
+				"attestation_server": strProp("your own attestation server (https URL) for the callers' quotes; omit for the Privasys verifier"),
+				"clear":              boolProp("remove the ingress restriction"),
 			}, "app_id"),
 			Handler: func(ctx context.Context, d Deps, args map[string]interface{}) (interface{}, error) {
 				id, err := requireStr(args, "app_id")
@@ -445,7 +447,8 @@ func platformTools() []tool {
 				}
 				anyAttested, _ := args["any_attested"].(bool)
 				platforms := argStrSlice(args, "platforms")
-				if !anyAttested && len(platforms) == 0 {
+				attestationServer := argStr(args, "attestation_server")
+				if !anyAttested && len(platforms) == 0 && attestationServer == "" {
 					raw, err := jsonSetOrClear(args, "callers")
 					if err != nil {
 						return nil, err
@@ -453,9 +456,9 @@ func platformTools() []tool {
 					return d.Client.SetAllowedCallers(ctx, id, raw)
 				}
 				if c, _ := args["clear"].(bool); c {
-					return nil, errors.New("clear cannot be combined with any_attested or platforms")
+					return nil, errors.New("clear cannot be combined with any_attested, platforms or attestation_server")
 				}
-				raw, err := allowedCallersDocument(argStr(args, "callers"), anyAttested, platforms)
+				raw, err := allowedCallersDocument(argStr(args, "callers"), anyAttested, platforms, attestationServer)
 				if err != nil {
 					return nil, err
 				}
