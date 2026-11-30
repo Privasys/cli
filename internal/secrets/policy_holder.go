@@ -25,6 +25,12 @@ func ExpectHolderApprovals(current json.RawMessage, holderID string, ops []strin
 	if len(ops) == 0 {
 		return nil, errors.New("name at least one operation the holder approves")
 	}
+	// The holder always approves rule changes too (wire formats §13.8): the
+	// vaults refuse a policy where a sign-in alone could drop the holder.
+	asked := ops
+	if !containsString(ops, "UpdatePolicy") {
+		ops = append(append([]string{}, ops...), "UpdatePolicy")
+	}
 	doc, err := decodeTree(current)
 	if err != nil {
 		return nil, fmt.Errorf("the key's current policy: %w", err)
@@ -53,13 +59,16 @@ func ExpectHolderApprovals(current json.RawMessage, holderID string, ops []strin
 		"distinct_from_proposer": false,
 	}}
 	rules, _ := root["operations"].([]any)
-	matched := 0
+	matched, askedMatched := 0, 0
 	for _, r := range rules {
 		rule, _ := r.(map[string]any)
 		if !grantsAny(rule, ops) || !namesPerson(rule) {
 			continue
 		}
 		matched++
+		if grantsAny(rule, asked) {
+			askedMatched++
+		}
 		requires, _ := rule["requires"].([]any)
 		has := false
 		for _, c := range requires {
@@ -71,10 +80,78 @@ func ExpectHolderApprovals(current json.RawMessage, holderID string, ops []strin
 			rule["requires"] = append(requires, cond)
 		}
 	}
-	if matched == 0 {
-		return nil, fmt.Errorf("no rule grants %s to a person", strings.Join(ops, " or "))
+	if matched == 0 || askedMatched == 0 {
+		return nil, fmt.Errorf("no rule grants %s to a person", strings.Join(asked, " or "))
 	}
 	return json.Marshal(root)
+}
+
+// ExpectHolderRemoval is current with a pinned wallet holder removed (wire
+// formats §13.9): every Approvals condition from the holder's manager slot
+// alone dropped, and the holder dropped from the managers when it is the last
+// one. The vaults accept it only with the holder's own phone approval, which
+// the key's rule-change rule requires.
+func ExpectHolderRemoval(current json.RawMessage, holderID string) (json.RawMessage, error) {
+	if !isLowerHex64(holderID) {
+		return nil, errors.New("the holder id is 64 lowercase hex digits")
+	}
+	doc, err := decodeTree(current)
+	if err != nil {
+		return nil, fmt.Errorf("the key's current policy: %w", err)
+	}
+	root, _ := doc.(map[string]any)
+	principals, _ := root["principals"].(map[string]any)
+	if principals == nil {
+		return nil, errors.New("the key's policy has no principals")
+	}
+	managers, _ := principals["managers"].([]any)
+	slot := -1
+	for i, m := range managers {
+		mm, _ := m.(map[string]any)
+		if h, ok := mm["Holder"].(map[string]any); ok && h["holder_id"] == holderID {
+			slot = i
+		}
+	}
+	if slot < 0 {
+		return nil, errors.New("the key's policy does not name this holder")
+	}
+	only := normaliseNumbers(map[string]any{"Manager": json.Number(fmt.Sprint(slot))})
+	rules, _ := root["operations"].([]any)
+	for _, r := range rules {
+		rule, _ := r.(map[string]any)
+		requires, _ := rule["requires"].([]any)
+		kept := make([]any, 0, len(requires))
+		for _, c := range requires {
+			cm, _ := c.(map[string]any)
+			a, isApprovals := cm["Approvals"].(map[string]any)
+			from, _ := a["from"].([]any)
+			if isApprovals && len(from) == 1 && reflect.DeepEqual(normaliseNumbers(from[0]), only) {
+				continue
+			}
+			if isApprovals {
+				for _, f := range from {
+					if reflect.DeepEqual(normaliseNumbers(f), only) {
+						return nil, errors.New("a rule requires this holder together with others: change that rule by hand")
+					}
+				}
+			}
+			kept = append(kept, c)
+		}
+		rule["requires"] = kept
+	}
+	if slot == len(managers)-1 {
+		principals["managers"] = managers[:slot]
+	}
+	return json.Marshal(root)
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 func grantsAny(rule map[string]any, ops []string) bool {

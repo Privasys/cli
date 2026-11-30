@@ -33,7 +33,7 @@ Every vault must hold the same policy before anything changes. After the
 change each vault is read back. If some vaults took it and others did not,
 running the same command again finishes the change on the others only.`,
 	}
-	c.AddCommand(newKeyPolicyRetireRuntimeCmd(), newKeyPolicyTCBCmd(), newKeyPolicyAddHolderCmd())
+	c.AddCommand(newKeyPolicyRetireRuntimeCmd(), newKeyPolicyTCBCmd(), newKeyPolicyAddHolderCmd(), newKeyPolicyRemoveHolderCmd())
 	return c
 }
 
@@ -391,7 +391,8 @@ func newKeyPolicyAddHolderCmd() *cobra.Command {
 		Long: `Adds a pinned wallet holder to the key's policy, in a manager slot, and
 makes every rule that lets a person perform one of the named operations also
 require that holder's phone approval, which the vaults verify themselves.
-The key's existing conditions stay.
+The key's existing conditions stay. The holder always approves rule changes
+too, so a sign-in alone can never remove it.
 
 In development: only vaults from vault-v0.47.0 check holders (dev-v0.48.0).
 Older vaults refuse the new policy and nothing changes.`,
@@ -401,7 +402,7 @@ Older vaults refuse the new policy and nothing changes.`,
 			if err != nil {
 				return err
 			}
-			summary := fmt.Sprintf("Require wallet holder %s… to approve %s", holder[:min(12, len(holder))], strings.Join(ops, ", "))
+			summary := fmt.Sprintf("Require wallet holder %s… to approve %s and rule changes", holder[:min(12, len(holder))], strings.Join(ops, ", "))
 			return directKeyPolicyChange(cmd, env, client, args[0], summary, yes,
 				func(cur json.RawMessage) (json.RawMessage, error) {
 					return secrets.ExpectHolderApprovals(cur, holder, ops)
@@ -409,7 +410,38 @@ Older vaults refuse the new policy and nothing changes.`,
 		},
 	}
 	cmd.Flags().StringVar(&holder, "holder", "", "the holder id (64 hex digits)")
-	cmd.Flags().StringArrayVar(&ops, "op", []string{"DeleteKey"}, "an operation the holder must approve (repeatable)")
+	cmd.Flags().StringArrayVar(&ops, "op", []string{"DeleteKey"}, "an operation the holder must approve (repeatable; UpdatePolicy is always added)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "skip the confirmation prompt")
+	_ = cmd.MarkFlagRequired("holder")
+	return cmd
+}
+
+func newKeyPolicyRemoveHolderCmd() *cobra.Command {
+	var holder string
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "remove-holder <key-handle> --holder <holder-id>",
+		Short: "Stop requiring a pinned wallet holder's approval (dev)",
+		Long: `Removes a pinned wallet holder from the key's policy: the rules no longer
+require its phone approval. The vaults accept this only with your approval
+AND the holder's own phone approval, since the key's rule changes require it.
+
+In development: only vaults from the release after vault-v0.48.0 remove
+holders.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			env, client, err := keyPolicyEnv(cmd)
+			if err != nil {
+				return err
+			}
+			summary := fmt.Sprintf("Stop requiring wallet holder %s…", holder[:min(12, len(holder))])
+			return directKeyPolicyChange(cmd, env, client, args[0], summary, yes,
+				func(cur json.RawMessage) (json.RawMessage, error) {
+					return secrets.ExpectHolderRemoval(cur, holder)
+				}, nil)
+		},
+	}
+	cmd.Flags().StringVar(&holder, "holder", "", "the holder id (64 hex digits)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "skip the confirmation prompt")
 	_ = cmd.MarkFlagRequired("holder")
 	return cmd

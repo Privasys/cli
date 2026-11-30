@@ -5,6 +5,7 @@ package secrets
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -58,5 +59,45 @@ func TestExpectHolderApprovals(t *testing.T) {
 	}
 	if _, err := ExpectHolderApprovals(json.RawMessage(holderTestPolicy), id, []string{"Sign"}); err == nil {
 		t.Fatal("an operation no person rule grants was accepted")
+	}
+}
+
+func TestExpectHolderApprovalsAlwaysGuardsRuleChanges(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	// Delete and rule changes in separate rules: both gain the holder.
+	split := strings.Replace(holderTestPolicy,
+		`{"ops":["DeleteKey","UpdatePolicy"],"principals":["Owner"],"requires":[{"OidcStepUp":{"required_amr":["webauthn"],"binding":2}}]}`,
+		`{"ops":["DeleteKey"],"principals":["Owner"],"requires":[]},{"ops":["UpdatePolicy"],"principals":["Owner"],"requires":[]}`, 1)
+	out, err := ExpectHolderApprovals(json.RawMessage(split), id, []string{"DeleteKey"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(out), `"Approvals"`) != 2 {
+		t.Fatalf("rule changes not guarded: %s", out)
+	}
+}
+
+func TestExpectHolderRemoval(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	with, err := ExpectHolderApprovals(json.RawMessage(holderTestPolicy), id, []string{"DeleteKey"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := ExpectHolderRemoval(with, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Back to the policy it started from, nothing else changed.
+	if strings.Contains(string(out), "Approvals") || strings.Contains(string(out), "Holder") {
+		t.Fatalf("not removed: %s", out)
+	}
+	var a, b any
+	_ = json.Unmarshal(out, &a)
+	_ = json.Unmarshal([]byte(holderTestPolicy), &b)
+	if !reflect.DeepEqual(normaliseNumbers(a), normaliseNumbers(b)) {
+		t.Fatalf("removal changed more than the holder:\n%s\n%s", out, holderTestPolicy)
+	}
+	if _, err := ExpectHolderRemoval(json.RawMessage(holderTestPolicy), id); err == nil {
+		t.Fatal("a holder the policy does not name was removed")
 	}
 }
