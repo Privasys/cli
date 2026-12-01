@@ -457,15 +457,22 @@ func preparePolicy(ctx context.Context, client *api.Client, appID string, change
 		return nil, err
 	}
 	display := policy.approvalContext(ctx, client, change.App)
+	audience := auth.CurrentPlatformAudience()
 	return []*approvalOp{{
 		BatchEntry: secrets.BatchEntry{
-			Operation: "app-policy", Handle: policy.handle(), MeasurementDigest: policy.digest,
+			Operation: "app_policy", Handle: policy.handle(), MeasurementDigest: policy.digest,
 			PolicyVersion: policy.seq, Context: display,
 		},
-		// The app's enclave checks the approval: its platform's audience.
-		Audience: auth.CurrentPlatformAudience(),
-		Name:     display["app_name"],
-		Kind:     "app policy",
+		// The app's enclave checks the approval: its platform's audience, on
+		// the approval text with no vaults and the document as signed (wire
+		// formats §16).
+		Audience: audience,
+		App: &secrets.AppPolicyApproval{
+			AppID: strings.ReplaceAll(policy.appID, "-", ""), Document: policy.bytes, Seq: policy.seq,
+			Audience: audience, Context: display,
+		},
+		Name: display["app_name"],
+		Kind: "app policy",
 		Apply: func(ctx context.Context, token string) (string, error) {
 			out, err := policy.upload(ctx, client, token)
 			if err != nil {

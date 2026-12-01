@@ -52,8 +52,10 @@ type fakeRoll struct {
 	audiences map[string]string
 	batchAuds []string
 	entries   []secrets.BatchEntry
-	exp       int64
-	srv       *httptest.Server
+	// singleApps: vault_op of a single app policy approval -> handle, nonce.
+	singleApps map[string][2]string
+	exp        int64
+	srv        *httptest.Server
 }
 
 const (
@@ -74,7 +76,8 @@ var fakeProfile = map[string]interface{}{
 }
 
 func newFakeRoll(t *testing.T) *fakeRoll {
-	f := &fakeRoll{t: t, promoted: map[string]int{}, failOnce: map[string]bool{}, issued: map[string]string{}, admitted: map[string]bool{}}
+	f := &fakeRoll{t: t, promoted: map[string]int{}, failOnce: map[string]bool{}, issued: map[string]string{}, admitted: map[string]bool{},
+		singleApps: map[string][2]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	// The fake's keys ask for no step-up on promote unless a test then puts
@@ -162,15 +165,54 @@ func (f *fakeRoll) serve(w http.ResponseWriter, r *http.Request) {
 		f.batchToken(w)
 	case p == "/fido2/vault-approval/begin":
 		var req struct {
-			Handle string `json:"handle"`
+			BindingVersion int     `json:"binding_version"`
+			Operation      string  `json:"operation"`
+			Handle         string  `json:"handle"`
+			Target         string  `json:"target"`
+			PolicyVersion  uint64  `json:"policy_version"`
+			Document       *string `json:"document"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.BindingVersion == 2 && req.Operation == "app_policy" {
+			// An app policy on the text with no vaults (wire formats §16).
+			if req.Document == nil || vault.AppPolicyTarget([]byte(*req.Document)) != req.Target {
+				f.t.Errorf("app policy begin without its document: %+v", req)
+			}
+			exp := time.Now().Unix() + 300
+			nonce := base64.RawURLEncoding.EncodeToString([]byte("single-nonce-0000"[:16]))
+			ab := vault.AppBinding{Op: vault.BindAppPolicy, Handle: req.Handle, Target: req.Target, PolicyVersion: req.PolicyVersion,
+				Approver: "oidc:0:s1", Nonce: nonce, Exp: exp}
+			op, _ := ab.VaultOp()
+			f.mu.Lock()
+			f.singles++
+			f.issued[req.Handle] = op
+			f.singleApps[op] = [2]string{req.Handle, nonce}
+			f.exp = exp
+			f.mu.Unlock()
+			f.reply(w, map[string]interface{}{"publicKey": map[string]string{"challenge": op}, "vault_op": op,
+				"binding": map[string]interface{}{"members": []string{}, "op": "app_policy", "handle": req.Handle, "target": req.Target,
+					"policy_version": req.PolicyVersion, "approver": "oidc:0:s1", "holder_head": "-", "nonce": nonce, "exp": exp}})
+			return
+		}
 		f.mu.Lock()
 		f.singles++
 		f.issued[req.Handle] = "single-" + req.Handle
 		f.mu.Unlock()
 		f.reply(w, map[string]interface{}{"publicKey": map[string]string{"challenge": base64.RawURLEncoding.EncodeToString([]byte(req.Handle))}})
 	case p == "/fido2/vault-approval/token":
+		f.mu.Lock()
+		app, isApp := f.singleApps[r.URL.Query().Get("challenge")]
+		exp := f.exp
+		f.mu.Unlock()
+		if isApp {
+			if app[0] == f.declineSingle {
+				w.WriteHeader(http.StatusGone)
+				f.reply(w, map[string]string{"status": "declined"})
+				return
+			}
+			f.reply(w, map[string]string{"access_token": fakeToken(r.URL.Query().Get("challenge"), app[1], exp)})
+			return
+		}
 		raw, _ := base64.RawURLEncoding.DecodeString(r.URL.Query().Get("challenge"))
 		if string(raw) == f.declineSingle {
 			w.WriteHeader(http.StatusGone)
@@ -275,13 +317,19 @@ func (f *fakeRoll) batchBegin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	body, _ := io.ReadAll(r.Body)
 	var req struct {
-		Label    string               `json:"label"`
-		Audience string               `json:"audience"`
-		Entries  []secrets.BatchEntry `json:"entries"`
+		BindingVersion int                  `json:"binding_version"`
+		Label          string               `json:"label"`
+		Audience       string               `json:"audience"`
+		Entries        []secrets.BatchEntry `json:"entries"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.Unmarshal(body, &req)
 	exp := time.Now().Unix() + 300
+	if req.BindingVersion == 2 {
+		f.appBatchBegin(w, body, exp)
+		return
+	}
 	entries := req.Entries
 	sort.Slice(entries, func(a, b int) bool { return entries[a].Handle < entries[b].Handle })
 	var handles []string
@@ -311,6 +359,65 @@ func (f *fakeRoll) batchBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	f.reply(w, map[string]interface{}{"batch_id": id, "publicKey": map[string]string{"challenge": id}, "exp": exp,
 		"entries": entries, "push_registered": true, "approval_deeplink": "privasys-wallet://vault-approvals?batch_id=" + id})
+}
+
+// appBatchBegin answers a batch of app policies as privasys.id does (wire
+// formats §16.6): each entry its own text with no vaults, its document
+// required and bound by its digest.
+func (f *fakeRoll) appBatchBegin(w http.ResponseWriter, body []byte, exp int64) {
+	var req struct {
+		Label    string `json:"label"`
+		Audience string `json:"audience"`
+		Entries  []struct {
+			Operation     string   `json:"operation"`
+			Handle        string   `json:"handle"`
+			Target        string   `json:"target"`
+			PolicyVersion uint64   `json:"policy_version"`
+			Members       []string `json:"members"`
+			Document      *string  `json:"document"`
+		} `json:"entries"`
+	}
+	_ = json.Unmarshal(body, &req)
+	sort.Slice(req.Entries, func(a, b int) bool { return req.Entries[a].Handle < req.Entries[b].Handle })
+	var handles []string
+	var listed []secrets.BatchEntry
+	var answered []map[string]interface{}
+	var b strings.Builder
+	fmt.Fprintf(&b, "privasys-vault-approval-batch-v1\n%s\n%d\n%d", req.Label, exp, len(req.Entries))
+	for i, e := range req.Entries {
+		if e.Operation != "app_policy" || len(e.Members) != 0 || e.Document == nil || vault.AppPolicyTarget([]byte(*e.Document)) != e.Target {
+			f.t.Errorf("app batch entry %d: %+v", i, e)
+		}
+		nonce := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("nonce-%010d", i)))
+		ab := vault.AppBinding{Op: vault.BindAppPolicy, Handle: e.Handle, Target: e.Target, PolicyVersion: e.PolicyVersion,
+			Approver: "oidc:0:s1", Nonce: nonce, Exp: exp}
+		op, err := ab.VaultOp()
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		handles = append(handles, e.Handle)
+		listed = append(listed, secrets.BatchEntry{Operation: e.Operation, Handle: e.Handle, MeasurementDigest: e.Target,
+			PolicyVersion: e.PolicyVersion, Nonce: nonce, VaultOp: op, Exp: exp})
+		answered = append(answered, map[string]interface{}{"operation": e.Operation, "handle": e.Handle, "vault_op": op,
+			"binding": map[string]interface{}{"members": []string{}, "op": e.Operation, "handle": e.Handle, "target": e.Target,
+				"policy_version": e.PolicyVersion, "approver": "oidc:0:s1", "holder_head": "-", "nonce": nonce, "exp": exp}})
+		fmt.Fprintf(&b, "\n%s %s", e.Operation, op)
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	id := base64.RawURLEncoding.EncodeToString(sum[:])
+	f.mu.Lock()
+	f.begins = append(f.begins, handles)
+	f.batchAuds = append(f.batchAuds, req.Audience)
+	for _, e := range listed {
+		f.issued[e.Handle] = e.VaultOp
+	}
+	f.entries, f.exp = listed, exp
+	f.mu.Unlock()
+	if f.tamper && len(answered) > 0 {
+		answered[0]["binding"].(map[string]interface{})["target"] = strings.Repeat("9", 64)
+	}
+	f.reply(w, map[string]interface{}{"batch_id": id, "publicKey": map[string]string{"challenge": id}, "exp": exp,
+		"entries": answered, "push_registered": true, "approval_deeplink": "privasys-wallet://vault-approvals?batch_id=" + id})
 }
 
 func (f *fakeRoll) batchToken(w http.ResponseWriter) {

@@ -54,6 +54,10 @@ type approvalOp struct {
 	// approval; unset on an app policy document, the plain approval
 	// (BatchEntry) is asked for, which the app's enclave checks.
 	V2 *secrets.ApprovalV2
+	// App is set on an app policy document: its approval names no vaults and
+	// carries the document (wire formats §16), and is never batched with a
+	// vault operation.
+	App *secrets.AppPolicyApproval
 	// Apply carries the operation out. It returns a note for the report.
 	Apply func(ctx context.Context, token string) (string, error)
 }
@@ -346,6 +350,9 @@ func groupByAudience(ops []*approvalOp) [][]*approvalOp {
 		if op.V2 != nil {
 			key += "\x00v2"
 		}
+		if op.App != nil {
+			key += "\x00app"
+		}
 		i, ok := at[key]
 		if !ok {
 			i = len(groups)
@@ -365,7 +372,13 @@ func (r *approvalRun) approveBatch(ctx context.Context, ops []*approvalOp) ([]ap
 		return nil, err
 	}
 	var batch *secrets.Batch
-	if v2Group(ops) {
+	if ops[0].App != nil {
+		apps := make([]secrets.AppPolicyApproval, len(ops))
+		for i, op := range ops {
+			apps[i] = *op.App
+		}
+		batch, err = secrets.BeginAppPolicyBatch(ctx, r.Issuer, bearer, r.Label, ops[0].Audience, apps)
+	} else if v2Group(ops) {
 		entries := make([]secrets.ApprovalV2, len(ops))
 		for i, op := range ops {
 			entries[i] = *op.V2
@@ -413,7 +426,9 @@ func (r *approvalRun) applyOneByOne(ctx context.Context, ops []*approvalOp) ([]a
 		}
 		fmt.Fprintf(r.Out, "\n[%d/%d] %s: %s\n", i+1, len(ops), op.Kind, op.Name)
 		var token string
-		if op.V2 != nil {
+		if op.App != nil {
+			token, err = secrets.RequestAppPolicyApproval(ctx, r.Issuer, bearer, *op.App, r.Open, r.Out)
+		} else if op.V2 != nil {
 			token, err = secrets.RequestApprovalV2(ctx, r.Issuer, bearer, *op.V2, r.Open, r.Out)
 		} else {
 			token, err = secrets.RequestStepUpViaBrowserFor(ctx, r.Issuer, bearer, op.Audience, op.Operation, op.Handle,

@@ -166,17 +166,10 @@ func verifyBatch(label string, requested []BatchEntry, batchID, challenge string
 // answer. It returns ErrBatchUnavailable when the endpoints do not exist yet.
 // audience is the aud of every token the batch yields ("" = the identity
 // provider's default).
-func BeginBatch(ctx context.Context, issuer, bearer, label, audience string, entries []BatchEntry) (*Batch, error) {
-	issuer = strings.TrimRight(issuer, "/")
-	begin := map[string]interface{}{"label": label, "ttl_seconds": batchTTLSeconds, "entries": entries}
-	if audience != "" {
-		begin["audience"] = audience
-	}
-	body, err := json.Marshal(begin)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, issuer+"/fido2/vault-approval/batch/begin", bytes.NewReader(body))
+// postBatchBegin posts a batch begin and maps privasys.id's refusals: a route
+// that does not exist is ErrBatchUnavailable, a 400 names what was refused.
+func postBatchBegin(ctx context.Context, issuer, bearer string, body []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(issuer, "/")+"/fido2/vault-approval/batch/begin", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +198,23 @@ func BeginBatch(ctx context.Context, issuer, bearer, label, audience string, ent
 		return nil, fmt.Errorf("the identity provider refused the batch: %s", data)
 	case resp.StatusCode >= 400:
 		return nil, fmt.Errorf("batch begin -> %d: %s", resp.StatusCode, data)
+	}
+	return data, nil
+}
+
+func BeginBatch(ctx context.Context, issuer, bearer, label, audience string, entries []BatchEntry) (*Batch, error) {
+	issuer = strings.TrimRight(issuer, "/")
+	begin := map[string]interface{}{"label": label, "ttl_seconds": batchTTLSeconds, "entries": entries}
+	if audience != "" {
+		begin["audience"] = audience
+	}
+	body, err := json.Marshal(begin)
+	if err != nil {
+		return nil, err
+	}
+	data, err := postBatchBegin(ctx, issuer, bearer, body)
+	if err != nil {
+		return nil, err
 	}
 	var out struct {
 		BatchID   string `json:"batch_id"`

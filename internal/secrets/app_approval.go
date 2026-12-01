@@ -90,7 +90,19 @@ func verifyAppPolicyAnswer(handle, target string, seq uint64, answer []byte, now
 	if err := json.Unmarshal(answer, &ans); err != nil {
 		return vault.AppBinding{}, "", errors.New("unreadable answer")
 	}
-	got := ans.Binding
+	b, vaultOp, err := checkAppPolicyBinding(handle, target, seq, ans.Binding, ans.VaultOp, now)
+	if err != nil {
+		return vault.AppBinding{}, "", err
+	}
+	if strings.TrimRight(ans.PublicKey.Challenge, "=") != vaultOp {
+		return vault.AppBinding{}, "", errors.New("the challenge is not the document's vault_op")
+	}
+	return b, vaultOp, nil
+}
+
+// checkAppPolicyBinding checks one binding privasys.id returned for an app
+// policy, in a single approval or a batch entry.
+func checkAppPolicyBinding(handle, target string, seq uint64, got bindingAnswer, gotVaultOp string, now time.Time) (vault.AppBinding, string, error) {
 	if len(got.Members) != 0 {
 		return vault.AppBinding{}, "", errors.New("an app policy approval names no vaults")
 	}
@@ -115,11 +127,112 @@ func verifyAppPolicyAnswer(handle, target string, seq uint64, answer []byte, now
 	if err != nil {
 		return vault.AppBinding{}, "", err
 	}
-	if ans.VaultOp != vaultOp {
+	if gotVaultOp != vaultOp {
 		return vault.AppBinding{}, "", errors.New("the vault_op does not match the document")
 	}
-	if strings.TrimRight(ans.PublicKey.Challenge, "=") != vaultOp {
-		return vault.AppBinding{}, "", errors.New("the challenge is not the document's vault_op")
-	}
 	return b, vaultOp, nil
+}
+
+// appPolicyBatchMaxDocumentBytes is privasys.id's cap on the documents of one
+// batch (wire formats §16.6).
+const appPolicyBatchMaxDocumentBytes = 1 << 20
+
+// BeginAppPolicyBatch opens one approval for several apps' policies (wire
+// formats §16.6): each entry its own text with no vaults and its own document,
+// never beside a vault operation. Every entry's token is issued for audience.
+// The result is shown and collected with ShowBatch and CollectBatchTokens.
+func BeginAppPolicyBatch(ctx context.Context, issuer, bearer, label, audience string, apps []AppPolicyApproval) (*Batch, error) {
+	if len(apps) == 0 || len(apps) > MaxBatchEntries {
+		return nil, fmt.Errorf("a batch holds 1 to %d app policies", MaxBatchEntries)
+	}
+	total := 0
+	seen := map[string]bool{}
+	entries := make([]map[string]interface{}, 0, len(apps))
+	for _, a := range apps {
+		if a.AppID == "" || len(a.Document) == 0 || a.Seq == 0 {
+			return nil, errors.New("an app policy approval needs the app, its document and its seq")
+		}
+		h := vault.AppPolicyHandle(a.AppID)
+		if seen[h] {
+			return nil, fmt.Errorf("%s is in the batch twice", h)
+		}
+		seen[h] = true
+		total += len(a.Document)
+		entries = append(entries, map[string]interface{}{
+			"operation":      string(vault.BindAppPolicy),
+			"handle":         h,
+			"target":         vault.AppPolicyTarget(a.Document),
+			"policy_version": a.Seq,
+			"members":        []string{},
+			"document":       string(a.Document),
+			"context":        a.Context,
+		})
+	}
+	if total > appPolicyBatchMaxDocumentBytes {
+		return nil, fmt.Errorf("the documents of one batch total at most %d bytes", appPolicyBatchMaxDocumentBytes)
+	}
+	begin := map[string]interface{}{
+		"binding_version": 2,
+		"label":           label,
+		"ttl_seconds":     batchTTLSeconds,
+		"entries":         entries,
+	}
+	if audience != "" {
+		begin["audience"] = audience
+	}
+	body, err := json.Marshal(begin)
+	if err != nil {
+		return nil, err
+	}
+	data, err := postBatchBegin(ctx, issuer, bearer, body)
+	if err != nil {
+		return nil, err
+	}
+	b, err := verifyAppPolicyBatch(label, apps, data, time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("refusing the batch: %w", err)
+	}
+	return b, nil
+}
+
+// verifyAppPolicyBatch checks every entry binds exactly its document, all
+// share the batch's expiry, and the batch id and challenge cover those entries.
+func verifyAppPolicyBatch(label string, apps []AppPolicyApproval, answer []byte, now time.Time) (*Batch, error) {
+	var ans batchV2Answer
+	if err := json.Unmarshal(answer, &ans); err != nil {
+		return nil, errors.New("unreadable answer")
+	}
+	if len(ans.Entries) != len(apps) {
+		return nil, fmt.Errorf("the server returned %d operations, %d were requested", len(ans.Entries), len(apps))
+	}
+	asked := make(map[string]AppPolicyApproval, len(apps))
+	for _, a := range apps {
+		asked[vault.AppPolicyHandle(a.AppID)] = a
+	}
+	out := &Batch{ID: ans.BatchID, Label: label, Exp: ans.Exp,
+		PushRegistered: ans.PushRegistered, Deeplink: ans.ApprovalDeeplink}
+	for i, e := range ans.Entries {
+		a, ok := asked[e.Handle]
+		if !ok || e.Operation != string(vault.BindAppPolicy) {
+			return nil, fmt.Errorf("entry %d is %s %s, which was not asked or is listed twice", i, e.Operation, e.Handle)
+		}
+		delete(asked, e.Handle)
+		if e.Binding.Exp != ans.Exp {
+			return nil, fmt.Errorf("%s expires at another time than the batch", e.Handle)
+		}
+		target := vault.AppPolicyTarget(a.Document)
+		b, vaultOp, err := checkAppPolicyBinding(e.Handle, target, a.Seq, e.Binding, e.VaultOp, now)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", e.Handle, err)
+		}
+		out.Entries = append(out.Entries, BatchEntry{Operation: e.Operation, Handle: e.Handle,
+			MeasurementDigest: target, PolicyVersion: a.Seq, Nonce: b.Nonce, VaultOp: vaultOp, Exp: b.Exp})
+	}
+	if ans.BatchID != computeBatchID(label, ans.Exp, out.Entries) {
+		return nil, errors.New("the batch id does not match the list")
+	}
+	if strings.TrimRight(ans.PublicKey.Challenge, "=") != ans.BatchID {
+		return nil, errors.New("the approval's challenge is not the batch id")
+	}
+	return out, nil
 }
