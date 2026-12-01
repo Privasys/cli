@@ -76,6 +76,7 @@ func NewRoot() *cobra.Command {
 		newRegistryCmd(),
 		newVersionCmd(),
 		newUpdateCmd(),
+		newDevCmd(),
 	)
 	return root
 }
