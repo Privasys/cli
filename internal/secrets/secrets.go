@@ -49,21 +49,23 @@ const grantPath = "/vault/key-creation-grant"
 // the live directory (GET /api/v1/vaults) is unavailable. The CLI normally
 // discovers the active constellation (endpoints + MRENCLAVE + attestation
 // server) from the directory — the same source container apps and the SDK use —
-// so these need not track every vault cutover. The 2-of-4 SGX constellation
-// across Paris + London.
+// so these need not track every vault cutover. The 2-of-4 SGX constellation,
+// one member per machine: Paris, London, Roubaix, Montreal.
 var DefaultEndpoints = []string{
-	"141.94.219.130:8607", "141.94.219.130:8608", // Paris
-	"198.244.201.58:8607", "198.244.201.58:8608", // London
+	"141.94.219.130:8619",  // Paris
+	"198.244.201.58:8619",  // London
+	"51.77.20.31:8619",     // Roubaix
+	"148.113.165.151:8619", // Montreal
 }
 
 const (
-	// Fallback pin (prod-v0.41.0, Paris+London 8607/8608). The directory is the
+	// Fallback pin (prod-v0.42.0, Paris, London, Roubaix, Montreal on 8619). The directory is the
 	// source of truth; this is only used if /api/v1/vaults can't be reached.
 	// Keep it current with the ACTIVE constellation: a stale value still
 	// answers on the old ports but holds none of the live keys, so a stale
 	// fallback fails obscurely — "key not found" or a policy denial — instead
 	// of simply being unreachable.
-	DefaultMRENCLAVE = "3d0716e9746af05d49b48f9cb21c4c3bf99d0739a7c2d7e78edb0f90a3acf546"
+	DefaultMRENCLAVE = "6313a1799cd5afc7d97b12572f1e21bca0b616cbd8bac6328b9c076a25abb5cb"
 	DefaultAttServer = "https://as.privasys.org/verify"
 )
 
