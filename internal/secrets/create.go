@@ -166,6 +166,17 @@ func DestroyKeyInVault(ctx context.Context, p VaultOpParams) (deletedOn []string
 	if err != nil {
 		return nil, err
 	}
+	// A rule that also requires a pinned security key: its proof must be in
+	// hand before the owner is asked anything (wire formats §15.13).
+	var keyApprovals []vault.ApprovalEntry
+	if binding == 2 {
+		target := KeyTarget{Handle: p.Handle, Endpoints: p.Endpoints, MRENCLAVE: p.MRENCLAVE,
+			AttServer: p.AttServer, AttToken: p.AttToken, Bearer: p.OwnerToken}
+		base := ApprovalV2{Operation: vault.BindDelete, Handle: p.Handle, PolicyVersion: uint64(policyVersion), Identities: ids}
+		if keyApprovals, err = CredentialApprovals(ctx, target, vault.OpDeleteKey, base, os.Stderr); err != nil {
+			return nil, err
+		}
+	}
 	if binding == 2 {
 		if p.ApproveV2 == nil {
 			return nil, fmt.Errorf("deleting %q needs the owner's approval in the Privasys Wallet", p.Handle)
@@ -186,6 +197,7 @@ func DestroyKeyInVault(ctx context.Context, p VaultOpParams) (deletedOn []string
 		if herr != nil {
 			return nil, herr
 		}
+		entries = append(entries, keyApprovals...)
 		if len(entries) > 0 {
 			dctx = vault.WithApprovals(ctx, entries)
 		}

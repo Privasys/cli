@@ -36,7 +36,10 @@ asked again, and the command says whether anything of that name is still held.`,
 			if err != nil {
 				return err
 			}
-			ctx := cmd.Context()
+			ctx, err := approvalProofContext(cmd)
+			if err != nil {
+				return err
+			}
 			errOut := cmd.ErrOrStderr()
 			base := s.handle(args[0])
 			copies, unreachable, err := secrets.FindSecretCopies(ctx, s.client, base, vaultTokens(s.env), s.attTok)
@@ -129,6 +132,7 @@ asked again, and the command says whether anything of that name is still held.`,
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "delete without an interactive confirmation")
+	addApprovalProofFlag(cmd, false)
 	return cmd
 }
 

@@ -33,7 +33,9 @@ Every vault must hold the same policy before anything changes. After the
 change each vault is read back. If some vaults took it and others did not,
 running the same command again finishes the change on the others only.`,
 	}
-	c.AddCommand(newKeyPolicyRetireRuntimeCmd(), newKeyPolicyTCBCmd(), newKeyPolicyAddHolderCmd(), newKeyPolicyRemoveHolderCmd())
+	c.AddCommand(newKeyPolicyRetireRuntimeCmd(), newKeyPolicyTCBCmd(), newKeyPolicyAddHolderCmd(), newKeyPolicyRemoveHolderCmd(),
+		newKeyPolicyAddCredentialCmd())
+	addApprovalProofFlag(c, true)
 	return c
 }
 
@@ -182,8 +184,12 @@ func runningRuntime(cmd *cobra.Command, env *Env, client *api.Client, enclaveID,
 // every vault holds, takes the approval the key's rule asks for, applies it
 // on the vaults that need it, and reads every vault back.
 func directKeyPolicyChange(cmd *cobra.Command, env *Env, client *api.Client, handle, summary string, yes bool,
-	expect func(json.RawMessage) (json.RawMessage, error), precheck func(json.RawMessage) error) error {
-	ctx := cmd.Context()
+	expect func(json.RawMessage) (json.RawMessage, error), precheck func(json.RawMessage) error, opts ...directOption) error {
+	ctx, err := approvalProofContext(cmd)
+	if err != nil {
+		return err
+	}
+	cmd.SetContext(ctx)
 	errOut := cmd.ErrOrStderr()
 	attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
 	dir, audience, vaultTok, members, err := findKeyVaults(ctx, env, client, handle, attTok)
@@ -217,10 +223,22 @@ func directKeyPolicyChange(cmd *cobra.Command, env *Env, client *api.Client, han
 			return fmt.Errorf("aborted")
 		}
 	}
+	var enrolments []vault.Enrolment
+	for _, o := range opts {
+		if o.enrol == nil {
+			continue
+		}
+		e, err := o.enrol(plan.Target)
+		if err != nil {
+			return err
+		}
+		enrolments = append(enrolments, e...)
+	}
 	appr, err := directApproval(cmd, env, dir, handle, audience, vaultTok, attTok, plan, summary)
 	if err != nil {
 		return err
 	}
+	appr.Enrolments = enrolments
 	results := secrets.ApplyDirect(ctx, dir, attTok, handle, plan, appr)
 
 	// Every vault is read back: what each holds now is the result.
@@ -371,6 +389,14 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	if err != nil {
 		return secrets.DirectApproval{}, err
 	}
+	target := secrets.KeyTarget{Handle: handle, Endpoints: dir.Endpoints, MRENCLAVE: dir.MRENCLAVE,
+		AttServer: dir.AttestationServer, AttToken: attTok, Bearer: vaultTok}
+	// A rule that also requires a pinned security key: its proof must be in
+	// hand before the owner is asked anything (wire formats §15.13).
+	keyApprovals, err := secrets.CredentialApprovals(ctx, target, vault.OpUpdatePolicy, a, cmd.ErrOrStderr())
+	if err != nil {
+		return secrets.DirectApproval{}, err
+	}
 	tok, err := secrets.RequestApprovalV2(ctx, env.Cfg.Issuer, bearer, a, secrets.OpenBrowser, cmd.ErrOrStderr())
 	if errors.Is(err, secrets.ErrDeclined) {
 		return secrets.DirectApproval{}, fmt.Errorf("%w: the policy was not changed", err)
@@ -380,8 +406,6 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	}
 	// A rule that also requires a pinned wallet holder: its phone's proof
 	// goes with the change (wire formats §13.3).
-	target := secrets.KeyTarget{Handle: handle, Endpoints: dir.Endpoints, MRENCLAVE: dir.MRENCLAVE,
-		AttServer: dir.AttestationServer, AttToken: attTok, Bearer: vaultTok}
 	approve := func(ctx context.Context, h secrets.ApprovalV2) (string, error) {
 		b, err := auth.AccessToken(ctx, env.Cfg.Issuer)
 		if err != nil {
@@ -403,6 +427,7 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	if err != nil {
 		return secrets.DirectApproval{}, err
 	}
+	approvals = append(approvals, keyApprovals...)
 	return secrets.DirectApproval{Bearer: tok, BindingMembers: secrets.MemberIDs(ids), ReplacedPD: replacedPD, Approvals: approvals}, nil
 }
 

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/Privasys/enclave-vaults-client/go/vault"
 )
 
 // ExpectHolderApprovals is current with a pinned wallet holder added
@@ -22,11 +24,22 @@ func ExpectHolderApprovals(current json.RawMessage, holderID string, ops []strin
 	if !isLowerHex64(holderID) {
 		return nil, errors.New("the holder id is 64 lowercase hex digits")
 	}
+	return expectApprover(current, map[string]any{"Holder": map[string]any{"holder_id": holderID}},
+		func(m map[string]any) bool {
+			h, ok := m["Holder"].(map[string]any)
+			return ok && h["holder_id"] == holderID
+		}, ops)
+}
+
+// expectApprover is current with a pinned approver (a holder or a security
+// key) added: in a manager slot (reused if one already matches same), and
+// every rule granting one of ops to a person gaining an Approvals condition
+// from that slot. The approver always approves rule changes too (wire formats
+// §13.8): the vaults refuse a policy where a sign-in alone could drop it.
+func expectApprover(current json.RawMessage, principal map[string]any, same func(map[string]any) bool, ops []string) (json.RawMessage, error) {
 	if len(ops) == 0 {
-		return nil, errors.New("name at least one operation the holder approves")
+		return nil, errors.New("name at least one operation the approver approves")
 	}
-	// The holder always approves rule changes too (wire formats §13.8): the
-	// vaults refuse a policy where a sign-in alone could drop the holder.
 	asked := ops
 	if !containsString(ops, "UpdatePolicy") {
 		ops = append(append([]string{}, ops...), "UpdatePolicy")
@@ -44,12 +57,12 @@ func ExpectHolderApprovals(current json.RawMessage, holderID string, ops []strin
 	slot := -1
 	for i, m := range managers {
 		mm, _ := m.(map[string]any)
-		if h, ok := mm["Holder"].(map[string]any); ok && h["holder_id"] == holderID {
+		if mm != nil && same(mm) {
 			slot = i
 		}
 	}
 	if slot < 0 {
-		managers = append(managers, map[string]any{"Holder": map[string]any{"holder_id": holderID}})
+		managers = append(managers, principal)
 		slot = len(managers) - 1
 		principals["managers"] = managers
 	}
@@ -205,4 +218,31 @@ func isLowerHex64(s string) bool {
 		}
 	}
 	return true
+}
+
+// ExpectCredentialApprovals is current with a pinned security key added (wire
+// formats §15.5): the credential in a manager slot (reused if already there),
+// and every rule granting one of ops to a person gaining an Approvals
+// condition from that slot. The vaults also need the credential's enrolment
+// with the change (vault.Enrolment): a signature by it over
+// vault.EnrolText(handle, PD(new policy)).
+func ExpectCredentialApprovals(current json.RawMessage, c vault.CredentialPrincipal, ops []string) (json.RawMessage, error) {
+	if c.CredentialID == "" {
+		return nil, errors.New("the credential has no id")
+	}
+	if _, err := vault.ParseCOSEKey(c.PublicKey); err != nil {
+		return nil, fmt.Errorf("the credential's public key: %w", err)
+	}
+	var principal map[string]any
+	b, err := json.Marshal(map[string]any{"Credential": c})
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &principal); err != nil {
+		return nil, err
+	}
+	return expectApprover(current, principal, func(m map[string]any) bool {
+		cr, ok := m["Credential"].(map[string]any)
+		return ok && cr["credential_id"] == c.CredentialID
+	}, ops)
 }

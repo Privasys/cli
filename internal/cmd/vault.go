@@ -29,7 +29,8 @@ constellation so no single vault holds a key and the platform never sees the
 material. Each vault is billed to your account; the number of vaults you may
 create is set by your plan.`,
 	}
-	c.AddCommand(newVaultCreateCmd(), newVaultListCmd(), newVaultRmCmd(), newVaultKeyCmd(), newVaultServeCmd(), newVaultIdentityCmd())
+	c.AddCommand(newVaultCreateCmd(), newVaultListCmd(), newVaultRmCmd(), newVaultKeyCmd(), newVaultServeCmd(), newVaultIdentityCmd(),
+		newVaultCredentialCmd(), newVaultApproveCmd())
 	return c
 }
 
@@ -818,7 +819,11 @@ without destroying the material on the vaults.`,
 				if err != nil {
 					return err
 				}
-				if deletedOn, err = secrets.DestroyKeyInVault(cmd.Context(), p); err != nil {
+				dctx, err := approvalProofContext(cmd)
+				if err != nil {
+					return err
+				}
+				if deletedOn, err = secrets.DestroyKeyInVault(dctx, p); err != nil {
 					return fmt.Errorf("destroy key material: %w", err)
 				}
 			}
@@ -841,6 +846,7 @@ without destroying the material on the vaults.`,
 		},
 	}
 	cmd.Flags().BoolVar(&catalogueOnly, "catalogue-only", false, "remove the catalogue entry only; leave the material on the vaults")
+	addApprovalProofFlag(cmd, false)
 	return cmd
 }
 

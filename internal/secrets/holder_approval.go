@@ -92,6 +92,13 @@ func HoldersFor(policy json.RawMessage, op string) ([]HolderSlot, error) {
 				if !isManager || n >= a.MinDistinct {
 					continue
 				}
+				// A pinned security key approves through its own flow
+				// (CredentialApprovals), not through a holder's phone.
+				if int(slot) < len(p.Principals.Managers) {
+					if _, isCredential := p.Principals.Managers[slot]["Credential"]; isCredential {
+						continue
+					}
+				}
 				id, ok := holderAt(slot)
 				if !ok {
 					return nil, fmt.Errorf("the rule for %s names manager %d as a holder, but it holds none", op, slot)
