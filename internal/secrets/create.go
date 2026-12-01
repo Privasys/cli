@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -174,6 +175,21 @@ func DestroyKeyInVault(ctx context.Context, p VaultOpParams) (deletedOn []string
 			return nil, err
 		}
 	}
+	// A rule that also requires a pinned wallet holder: its phone's proof
+	// goes with the delete (wire formats §13.3).
+	dctx := ctx
+	if binding == 2 {
+		target := KeyTarget{Handle: p.Handle, Endpoints: p.Endpoints, MRENCLAVE: p.MRENCLAVE,
+			AttServer: p.AttServer, AttToken: p.AttToken, Bearer: p.OwnerToken}
+		base := ApprovalV2{Operation: vault.BindDelete, Handle: p.Handle, PolicyVersion: uint64(policyVersion), Identities: ids}
+		entries, herr := HolderApprovals(ctx, target, vault.OpDeleteKey, base, p.ApproveV2, p.HolderRecord, os.Stderr)
+		if herr != nil {
+			return nil, herr
+		}
+		if len(entries) > 0 {
+			dctx = vault.WithApprovals(ctx, entries)
+		}
+	}
 	opts := vault.DialOptions{AuthToken: staticToken(tok), VaultPolicy: verify}
 	if binding == 2 {
 		opts.BindingMembers = memberIDs(ids)
@@ -186,7 +202,7 @@ func DestroyKeyInVault(ctx context.Context, p VaultOpParams) (deletedOn []string
 			members[i].DelErr = derr
 			continue
 		}
-		members[i].DelErr = c.DeleteKey(ctx, p.Handle)
+		members[i].DelErr = c.DeleteKey(dctx, p.Handle)
 		members[i].Asked = true
 		c.Close()
 	}

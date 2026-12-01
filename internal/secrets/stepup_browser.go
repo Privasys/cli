@@ -225,7 +225,13 @@ func getStepUpToken(ctx context.Context, u, bearer string) (string, bool, error)
 		return "", false, fmt.Errorf("step-up poll -> %d: %s", resp.StatusCode, data)
 	}
 	var out struct {
-		AccessToken string `json:"access_token"`
+		AccessToken string          `json:"access_token"`
+		HolderProof json.RawMessage `json:"holder_proof"`
+	}
+	// A holder approval answers with the phone's proof (wire formats §13.3),
+	// handed back as its JSON.
+	if err := json.Unmarshal(data, &out); err == nil && len(out.HolderProof) > 0 && string(out.HolderProof) != "null" {
+		return string(out.HolderProof), false, nil
 	}
 	if err := json.Unmarshal(data, &out); err != nil || out.AccessToken == "" {
 		return "", false, fmt.Errorf("step-up poll: no access_token in response")

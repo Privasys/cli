@@ -158,6 +158,9 @@ type DirectApproval struct {
 	Bearer         string
 	BindingMembers []string
 	ReplacedPD     string
+	// Approvals are pinned wallet holders' proofs the key's rule requires
+	// (wire formats §13.3), sent in binding.approvals.
+	Approvals []vault.ApprovalEntry
 }
 
 // ApplyDirect sends the plan's target to each member of ToUpdate, and
@@ -176,7 +179,11 @@ func ApplyDirect(ctx context.Context, d *api.VaultDirectory, attTok, handle stri
 			out[ep] = derr
 			continue
 		}
-		_, out[ep] = c.UpdatePolicyRawFrom(ctx, handle, p.Target, a.ReplacedPD)
+		uctx := ctx
+		if len(a.Approvals) > 0 {
+			uctx = vault.WithApprovals(ctx, a.Approvals)
+		}
+		_, out[ep] = c.UpdatePolicyRawFrom(uctx, handle, p.Target, a.ReplacedPD)
 		c.Close()
 	}
 	return out

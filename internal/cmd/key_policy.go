@@ -378,7 +378,32 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	if err != nil {
 		return secrets.DirectApproval{}, err
 	}
-	return secrets.DirectApproval{Bearer: tok, BindingMembers: secrets.MemberIDs(ids), ReplacedPD: replacedPD}, nil
+	// A rule that also requires a pinned wallet holder: its phone's proof
+	// goes with the change (wire formats §13.3).
+	target := secrets.KeyTarget{Handle: handle, Endpoints: dir.Endpoints, MRENCLAVE: dir.MRENCLAVE,
+		AttServer: dir.AttestationServer, AttToken: attTok, Bearer: vaultTok}
+	approve := func(ctx context.Context, h secrets.ApprovalV2) (string, error) {
+		b, err := auth.AccessToken(ctx, env.Cfg.Issuer)
+		if err != nil {
+			return "", err
+		}
+		return secrets.RequestApprovalV2(ctx, env.Cfg.Issuer, b, h, secrets.OpenBrowser, cmd.ErrOrStderr())
+	}
+	fetch := func(ctx context.Context, holderID string) ([]vault.SignedStatement, error) {
+		b, err := auth.AccessToken(ctx, env.Cfg.Issuer)
+		if err != nil {
+			return nil, err
+		}
+		return secrets.FetchHolderRecord(ctx, env.Cfg.Issuer, b, holderID)
+	}
+	approvals, err := secrets.HolderApprovals(ctx, target, vault.OpUpdatePolicy, a, approve, fetch, cmd.ErrOrStderr())
+	if errors.Is(err, secrets.ErrDeclined) {
+		return secrets.DirectApproval{}, fmt.Errorf("%w: the policy was not changed", err)
+	}
+	if err != nil {
+		return secrets.DirectApproval{}, err
+	}
+	return secrets.DirectApproval{Bearer: tok, BindingMembers: secrets.MemberIDs(ids), ReplacedPD: replacedPD, Approvals: approvals}, nil
 }
 
 func newKeyPolicyAddHolderCmd() *cobra.Command {

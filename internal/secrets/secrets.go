@@ -146,6 +146,10 @@ type VaultOpParams struct {
 	// for an operation the key's policy gates on v2. Nil: such an operation is
 	// refused before anything is sent.
 	ApproveV2 func(ctx context.Context, a ApprovalV2) (string, error)
+	// HolderRecord reads a pinned wallet holder's record from privasys.id's
+	// mailbox, for keys whose rule needs a holder's approval (wire formats
+	// §13). Nil: the record the vaults already hold is used.
+	HolderRecord func(ctx context.Context, holderID string) ([]vault.SignedStatement, error)
 }
 
 // SignResult is an in-enclave signature (the private key never left the vault).

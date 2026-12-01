@@ -17,6 +17,7 @@ import (
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/secrets"
+	"github.com/Privasys/enclave-vaults-client/go/vault"
 )
 
 func newVaultCmd() *cobra.Command {
@@ -479,6 +480,14 @@ func vaultKeyAddressing(ctx context.Context, cmd *cobra.Command, env *Env, clien
 		AttToken:   attTok,
 		OwnerToken: ownerTok,
 		ApproveV2:  vaultKeyApprover(cmd, env, client, dir.OIDCAudience, vaultID, name),
+		// A pinned wallet holder's record, from privasys.id's mailbox.
+		HolderRecord: func(ctx context.Context, holderID string) ([]vault.SignedStatement, error) {
+			bearer, err := auth.AccessToken(ctx, env.Cfg.Issuer)
+			if err != nil {
+				return nil, err
+			}
+			return secrets.FetchHolderRecord(ctx, env.Cfg.Issuer, bearer, holderID)
+		},
 	}, nil
 }
 

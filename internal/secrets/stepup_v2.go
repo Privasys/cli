@@ -62,6 +62,13 @@ type ApprovalV2 struct {
 	SuccessorHandle string
 	Audience   string // "" = privasys.id's default
 	Context    approvalContext
+	// HolderID and HolderHead make this a pinned holder's approval (wire
+	// formats §13): the approver is the holder, at the record head every
+	// vault of the operation knows, and the owner's phone signs the binding
+	// text itself. privasys.id then returns a holder proof, not a token.
+	// Both empty for an issuer approval.
+	HolderID   string
+	HolderHead string
 }
 
 // deleteAfterDefaultTTL is privasys.id's lifetime for a delete_after that asks
@@ -196,6 +203,10 @@ func RequestApprovalV2(ctx context.Context, issuer, bearer string, a ApprovalV2,
 	if a.Audience != "" {
 		begin["audience"] = a.Audience
 	}
+	if a.HolderID != "" {
+		begin["holder_id"] = a.HolderID
+		begin["holder_head"] = a.HolderHead
+	}
 	body, err := json.Marshal(begin)
 	if err != nil {
 		return "", err
@@ -212,6 +223,10 @@ func RequestApprovalV2(ctx context.Context, issuer, bearer string, a ApprovalV2,
 	tok, err := awaitApproval(ctx, issuer, bearer, string(a.Operation), answer, summary, a.Context, open, out)
 	if err != nil {
 		return "", err
+	}
+	if a.HolderID != "" {
+		// The phone's proof (JSON): RequestHolderProof checks it against b.
+		return tok, nil
 	}
 	claims, err := tokenClaims(tok)
 	if err != nil {
@@ -249,12 +264,18 @@ func verifyBindingV2(a ApprovalV2, got bindingAnswer, gotVaultOp string, now tim
 	if got.Op != string(a.Operation) || got.Handle != a.Handle || got.Target != orDash(a.Target) || got.PolicyVersion != a.PolicyVersion {
 		return vault.BindingV2{}, "", errors.New("the binding is for another operation than the one asked for")
 	}
-	prefix := "oidc:" + strconv.FormatUint(uint64(a.IssuerIndex), 10) + ":"
-	if !strings.HasPrefix(got.Approver, prefix) || len(got.Approver) == len(prefix) {
-		return vault.BindingV2{}, "", errors.New("the binding's approver is not an owner at the key's issuer")
-	}
-	if got.HolderHead != "-" {
-		return vault.BindingV2{}, "", errors.New("an issuer approval names a holder record")
+	if a.HolderID != "" {
+		if got.Approver != a.HolderID || got.HolderHead != a.HolderHead {
+			return vault.BindingV2{}, "", errors.New("the binding is not the holder's, at the head the vaults hold")
+		}
+	} else {
+		prefix := "oidc:" + strconv.FormatUint(uint64(a.IssuerIndex), 10) + ":"
+		if !strings.HasPrefix(got.Approver, prefix) || len(got.Approver) == len(prefix) {
+			return vault.BindingV2{}, "", errors.New("the binding's approver is not an owner at the key's issuer")
+		}
+		if got.HolderHead != "-" {
+			return vault.BindingV2{}, "", errors.New("an issuer approval names a holder record")
+		}
 	}
 	if n, err := base64.RawURLEncoding.DecodeString(got.Nonce); err != nil || len(n) != 16 {
 		return vault.BindingV2{}, "", errors.New("the binding's nonce is not 16 bytes")
@@ -264,7 +285,7 @@ func verifyBindingV2(a ApprovalV2, got bindingAnswer, gotVaultOp string, now tim
 	}
 	b := vault.BindingV2{
 		Members: a.members(), Op: a.Operation, Handle: a.Handle, Target: a.Target,
-		PolicyVersion: a.PolicyVersion, Approver: got.Approver, Nonce: got.Nonce, Exp: got.Exp,
+		PolicyVersion: a.PolicyVersion, Approver: got.Approver, HolderHead: got.HolderHead, Nonce: got.Nonce, Exp: got.Exp,
 	}
 	vaultOp, err := b.VaultOp()
 	if err != nil {
