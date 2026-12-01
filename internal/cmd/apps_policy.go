@@ -192,9 +192,13 @@ domains, clear_domains and fresh.
 			}
 			actx := policy.approvalContext(ctx, client, args[0])
 			// The app's enclave checks the approval: it is issued for the
-			// audience of the app's platform.
-			token, err := secrets.RequestStepUpViaBrowserFor(ctx, env.Cfg.Issuer, bearer, auth.CurrentPlatformAudience(),
-				"app-policy", policy.handle(), digest, uint32(policy.seq), actx, secrets.OpenBrowser, cmd.ErrOrStderr())
+			// audience of the app's platform, on the approval text with no
+			// vaults (wire formats §16), with the document as signed.
+			token, err := secrets.RequestAppPolicyApproval(ctx, env.Cfg.Issuer, bearer, secrets.AppPolicyApproval{
+				// The app id as the document and the runtime write it: no dashes.
+				AppID: strings.ReplaceAll(policy.appID, "-", ""), Document: policy.bytes, Seq: policy.seq,
+				Audience: auth.CurrentPlatformAudience(), Context: actx,
+			}, secrets.OpenBrowser, cmd.ErrOrStderr())
 			if err != nil {
 				return fmt.Errorf("approval: %w", err)
 			}
@@ -460,8 +464,8 @@ func preparePolicy(ctx context.Context, client *api.Client, appID string, change
 		},
 		// The app's enclave checks the approval: its platform's audience.
 		Audience: auth.CurrentPlatformAudience(),
-		Name: display["app_name"],
-		Kind: "app policy",
+		Name:     display["app_name"],
+		Kind:     "app policy",
 		Apply: func(ctx context.Context, token string) (string, error) {
 			out, err := policy.upload(ctx, client, token)
 			if err != nil {
