@@ -46,7 +46,7 @@ jobs:
         with:
           repository: Privasys/enclave-vaults-client
           # Same pin as the release job below; move both together.
-          ref: a74e9dbbcf10cd88f20f1ee84b3685a97589d4b8
+          ref: 3e3550f18be965825dac6490b264d1905f323c07
           path: enclave-vaults-client
 
       - name: Set up Go
@@ -89,10 +89,10 @@ jobs:
         with:
           repository: Privasys/enclave-vaults-client
           # Pinned: the CLI handles sign-ins, so a new client commit enters a
-          # release only when this pin is moved on purpose. a74e9db =
-          # app approvals with no vaults (§16), on the holder approvals and
-          # hardware pinning before it.
-          ref: a74e9dbbcf10cd88f20f1ee84b3685a97589d4b8
+          # release only when this pin is moved on purpose. 3e3550f =
+          # pinned security keys (step 2a), on the app approvals, holder
+          # approvals and hardware pinning before it.
+          ref: 3e3550f18be965825dac6490b264d1905f323c07
           path: enclave-vaults-client
 
       - name: Set up Go
