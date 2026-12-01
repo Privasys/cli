@@ -561,6 +561,23 @@ func (c *Client) GetAppPolicy(ctx context.Context, id string) (map[string]interf
 	return out, nil
 }
 
+// AppPolicyDocument is the seq and the policy document exactly as the
+// platform returned it. The enclave digests these bytes, so a comparison must
+// use them, never a re-encoded copy (which sorts keys and changes escaping).
+type AppPolicyDocument struct {
+	Seq      uint64          `json:"seq"`
+	Document json.RawMessage `json:"document"`
+}
+
+// GetAppPolicyDocument reads the app's policy, keeping the document's bytes.
+func (c *Client) GetAppPolicyDocument(ctx context.Context, id string) (*AppPolicyDocument, error) {
+	var out AppPolicyDocument
+	if err := c.do(ctx, http.MethodGet, "/api/v1/apps/"+id+"/policy", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // SetAppPolicy uploads a signed policy document. The platform stores and
 // delivers it; the enclave verifies the signature, so the envelope must arrive
 // byte for byte as it was signed.

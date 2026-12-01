@@ -12,11 +12,11 @@ package apppolicy
 // benefits until something compares it with what the owner last approved.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -89,15 +89,17 @@ func short(hexStr string) string {
 // app. Best-effort: an app with no approved policy, or a platform that cannot
 // be reached, simply gives nothing to compare with.
 func Stored(ctx context.Context, client *api.Client, appID string) (uint64, string) {
-	out, err := client.GetAppPolicy(ctx, appID)
+	// The digest is over the document's bytes as the platform holds them,
+	// which are the bytes the enclave digests. Re-encoding a decoded copy
+	// would sort its keys and report a policy that matches as different.
+	out, err := client.GetAppPolicyDocument(ctx, appID)
 	if err != nil || out == nil {
 		return 0, ""
 	}
-	seqF, _ := out["seq"].(float64)
-	doc, _ := json.Marshal(out["document"])
+	doc := bytes.TrimSpace(out.Document)
 	if len(doc) == 0 || string(doc) == "null" {
-		return uint64(seqF), ""
+		return out.Seq, ""
 	}
 	sum := sha256.Sum256(doc)
-	return uint64(seqF), hex.EncodeToString(sum[:])
+	return out.Seq, hex.EncodeToString(sum[:])
 }
