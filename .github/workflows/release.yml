@@ -46,7 +46,7 @@ jobs:
         with:
           repository: Privasys/enclave-vaults-client
           # Same pin as the release job below; move both together.
-          ref: 38413ab8ab63ebcabb31520c70e49cfc4c011faa
+          ref: 6e0fe6b980df931d1159c2644768de9ecab1eeb4
           path: enclave-vaults-client
 
       - name: Set up Go
@@ -89,10 +89,10 @@ jobs:
         with:
           repository: Privasys/enclave-vaults-client
           # Pinned: the CLI handles sign-ins, so a new client commit enters a
-          # release only when this pin is moved on purpose. 38413ab8 =
-          # the Go client whose only policy update is update_policy_from
-          # (UpdatePolicy and UpdatePolicyRaw removed).
-          ref: 38413ab8ab63ebcabb31520c70e49cfc4c011faa
+          # release only when this pin is moved on purpose. 6e0fe6b =
+          # holder principals and phone approvals (38451f4), and hardware
+          # pinning on attestation profiles.
+          ref: 6e0fe6b980df931d1159c2644768de9ecab1eeb4
           path: enclave-vaults-client
 
       - name: Set up Go
