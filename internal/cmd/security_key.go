@@ -318,6 +318,41 @@ auditor). Windows only in this release.`,
 	return cmd
 }
 
+// trustedConstellation finds, in the vault directory, the live constellation
+// whose vaults are exactly `endpoints`, and returns its addressing: the build
+// and attestation server to verify them against. A request naming any other
+// set of vaults is refused.
+func trustedConstellation(ctx context.Context, client *api.Client, endpoints []string) (*api.VaultDirectory, error) {
+	want := map[string]bool{}
+	for _, e := range endpoints {
+		want[e] = true
+	}
+	live, err := client.LiveVaultConstellations(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the vault directory: %w", err)
+	}
+	for _, c := range live {
+		d, err := client.VaultDirectoryAt(ctx, c.ID)
+		if err != nil {
+			continue
+		}
+		if len(d.Endpoints) != len(want) {
+			continue
+		}
+		same := true
+		for _, e := range d.Endpoints {
+			if !want[e] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return d, nil
+		}
+	}
+	return nil, errors.New("the request's vaults are not a live constellation in the vault directory: refused")
+}
+
 func approveRequest(cmd *cobra.Command, env *Env, req secrets.ApprovalRequest, out string) error {
 	ctx := cmd.Context()
 	errOut := cmd.ErrOrStderr()
@@ -348,8 +383,30 @@ func approveRequest(cmd *cobra.Command, env *Env, req secrets.ApprovalRequest, o
 		return fmt.Errorf("%s exists: name a new file", out)
 	}
 
+	// The vaults' build and attestation server come from the vault directory
+	// this CLI already trusts, never from the request (Security's review of
+	// 3d5e988): a forged request naming its own attestation server could not
+	// make a valid proof, but could show the approver another key or policy.
+	client, err := apiClient(cmd, env)
+	if err != nil {
+		return err
+	}
+	dir, err := trustedConstellation(ctx, client, req.Endpoints)
+	if err != nil {
+		return err
+	}
+	if req.Audience != "" && dir.OIDCAudience != "" && req.Audience != dir.OIDCAudience {
+		return fmt.Errorf("the request names audience %s, not the directory's %s: refused", req.Audience, dir.OIDCAudience)
+	}
+	if !strings.EqualFold(dir.MRENCLAVE, req.MRENCLAVE) {
+		return fmt.Errorf("the request names vault build %s, but the directory says these vaults run %s: refused", req.MRENCLAVE, dir.MRENCLAVE)
+	}
+	if req.AttestationServer != "" && req.AttestationServer != dir.AttestationServer {
+		return fmt.Errorf("the request names attestation server %s, not the directory's %s: refused", req.AttestationServer, dir.AttestationServer)
+	}
+
 	attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
-	audience, err := vaultApprovalAudience(req.Audience)
+	audience, err := vaultApprovalAudience(dir.OIDCAudience)
 	if err != nil {
 		return err
 	}
@@ -358,13 +415,12 @@ func approveRequest(cmd *cobra.Command, env *Env, req secrets.ApprovalRequest, o
 		return err
 	}
 	// The members, read from each vault over its own attested connection.
-	ids, err := secrets.ConstellationIdentities(ctx, req.Endpoints, req.MRENCLAVE, req.AttestationServer, attTok)
+	ids, err := secrets.ConstellationIdentities(ctx, dir.Endpoints, dir.MRENCLAVE, dir.AttestationServer, attTok)
 	if err != nil {
 		return fmt.Errorf("read the vaults' identities: %w", err)
 	}
 	members := secrets.MemberIDs(ids)
 	// The key's policy and version, from every vault: they must agree.
-	dir := &api.VaultDirectory{Endpoints: req.Endpoints, MRENCLAVE: req.MRENCLAVE, AttestationServer: req.AttestationServer}
 	held, err := secrets.ReadMemberPolicies(ctx, dir, tok, attTok, req.Handle)
 	if err != nil {
 		return err
@@ -437,8 +493,8 @@ func approveRequest(cmd *cobra.Command, env *Env, req secrets.ApprovalRequest, o
 	fmt.Fprintf(errOut, "\nKey:        %s\n", req.Handle)
 	fmt.Fprintf(errOut, "Operation:  %s\n", change)
 	fmt.Fprintf(errOut, "Policy:     version %d (%s)\n", cur.Version, shortPD(cur.PD))
-	fmt.Fprintf(errOut, "Vaults:     build %s\n", req.MRENCLAVE)
-	for i, ep := range req.Endpoints {
+	fmt.Fprintf(errOut, "Vaults:     %s, build %s\n", dir.Name, dir.MRENCLAVE)
+	for i, ep := range dir.Endpoints {
 		fmt.Fprintf(errOut, "            %s, member %s\n", ep, shortPD(members[i]))
 	}
 	fmt.Fprintf(errOut, "Expires:    %s (in %d s)\n", time.Unix(req.Exp, 0).UTC().Format(time.RFC3339), req.Exp-now)
