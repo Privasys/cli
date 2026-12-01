@@ -135,6 +135,8 @@ jobs:
           # Classic PAT (public_repo) for the winget pull request from
           # Privasys/winget-pkgs to microsoft/winget-pkgs. Empty = winget skipped.
           WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          # "true" publishes to winget; anything else (unset) pauses it.
+          WINGET_ENABLED: ${{ vars.WINGET_ENABLED }}
           # Read by scripts/sign-windows.sh (the build hook). Not secrets: the
           # credential is the OIDC sign-in above, which only this job can make.
           AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
@@ -147,7 +149,7 @@ jobs:
       # for this tag, and only while license/cla is not already green. Our
       # own script and the preinstalled gh, no third-party action.
       - name: Accept Microsoft's CLA on the winget pull request
-        if: ${{ !contains(github.ref_name, '-') }}
+        if: ${{ vars.WINGET_ENABLED == 'true' && !contains(github.ref_name, '-') }}
         env:
           GH_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}

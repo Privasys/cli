@@ -118,7 +118,10 @@ winget:
     copyright: Copyright (c) Privasys
     release_notes_url: "https://github.com/Privasys/cli/releases/tag/{{ .Tag }}"
     tags: [privasys, confidential-computing, attestation, cli, mcp]
-    skip_upload: '{{ if and .Env.WINGET_GITHUB_TOKEN (eq .Prerelease "") }}false{{ else }}true{{ end }}'
+    # Paused unless the repo variable WINGET_ENABLED is "true" (2026-12-01:
+    # the first, new-package pull request waits for a moderator; each release
+    # opening a new one only pushed it back in the queue).
+    skip_upload: '{{ if and .Env.WINGET_GITHUB_TOKEN (eq .Env.WINGET_ENABLED "true") (eq .Prerelease "") }}false{{ else }}true{{ end }}'
     repository:
       owner: Privasys
       name: winget-pkgs
