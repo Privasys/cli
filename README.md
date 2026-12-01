@@ -68,8 +68,10 @@ Commands that take an app accept either its **id or its name** (e.g. `privasys a
 
 | Group | Commands |
 | --- | --- |
-| `apps` | `list`, `describe`, `create`, `upload`, `delete`, `versions {list,create}`, `deploy [--watch]`, `deployments`, `stop`, `api`, `mcp`, `call`, `builds`, `owners {list,add,remove}` |
+| `apps` | `list`, `describe`, `create`, `upload <app> <file.wasm>`, `delete`, `versions {list,create,upload}`, `deploy [--watch]`, `deployments`, `stop`, `api`, `mcp`, `call`, `logs`, `builds`, `owners {list,add,remove}`, `policy {show,approve}`, `upgrade`, `update` |
 | `account` | `show`, `update` |
+| `vault` | `create`, `list`, `rm`, `key {create,list,rm,sign,public,wrap,unwrap,rotate,renew,audit}`, `serve`, `credential register`, `approve` |
+| `key-policy` | `add-holder`, `remove-holder`, `add-credential`, `tcb-policy`, `retire-runtime` |
 | `team` | `list`, `add`, `set-role`, `remove` |
 | `billing` | `balance`, `usage`, `ledger`, `status`, `subscribe`, `buy-credits`, `portal` |
 | `attest` | `attest <app-id>` (see [Attestation](#attestation)) |
@@ -86,6 +88,10 @@ privasys apps call demo hello --data '{"who":"world"}'
 ```
 
 > **Data plane is direct.** `apps call` connects to the enclave over RA-TLS, verifies it, and sends the request directly — the control plane is never in the data path. Responses **stream** (chunked and SSE work). By default it verifies the RA-TLS report-data binding locally (fast, no attestation-server round-trip); pass `--attest` for full quote verification against the attestation server. `attest` always does the full check. Control-plane operations (create/deploy/versions, accounts, team, billing) go through the platform API as usual.
+
+A WebAssembly app is uploaded as a `.wasm` (up to 32 MiB): `privasys apps upload <app> <file.wasm>` for its first version, `privasys apps versions upload <app> <file.wasm>` for the next ones. Privasys's public [builder](https://github.com/Privasys/reproducible-app-builder) compiles it, and the version is deployable once that build succeeds.
+
+Approvals: the operations that govern an app's keys and its policy ask for the owner's approval in the Privasys Wallet. `privasys apps policy approve <app>` builds the app's policy document, has you approve exactly that document, and uploads it. `privasys key-policy add-holder` makes a key also require a pinned wallet holder's phone approval, which the vaults verify themselves. On the development platform, `privasys vault credential register` makes a security key for vault approvals, `key-policy add-credential` requires it on a key, and `privasys vault approve <request-file> --out <proof-file>` approves with it (Windows only for now).
 
 Manage a team and billing:
 ```sh
