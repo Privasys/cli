@@ -387,28 +387,73 @@ func newAppsDeleteCmd() *cobra.Command {
 
 func newAppsUploadCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "upload <app-id> <file.cwasm>",
-		Short: "Upload a .cwasm artifact (wasm apps)",
-		Args:  cobra.ExactArgs(2),
+		Use:   "upload <app> <file.wasm>",
+		Short: "Upload a wasm app's first module as a .wasm (built by the Privasys builder)",
+		Long: `Uploads a WebAssembly module or component (.wasm, up to 32 MiB) as the
+first version of a wasm app. The platform does not take compiled .cwasm files:
+Privasys's public builder (github.com/Privasys/reproducible-app-builder)
+compiles the .wasm, and the version is deployable once that build succeeds.
+The builder's runs are public, so the .wasm and its compiled form can be seen
+there. The .wasm's SHA-256 is printed; compare it with your own file.
+
+For a later version, use 'apps versions upload'.`,
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			env, err := loadEnv(cmd)
-			if err != nil {
-				return err
-			}
-			client, err := apiClient(cmd, env)
-			if err != nil {
-				return err
-			}
-			app, err := client.UploadCwasm(cmd.Context(), args[0], args[1])
-			if err != nil {
-				return err
-			}
-			fmt.Fprintln(os.Stderr, "Uploaded.")
-			return output.Emit(env.Format, app, func() output.Table {
-				return kvTable(app, []string{"name", "id", "cwasm_hash", "cwasm_size", "status"})
-			})
+			return runWasmUpload(cmd, args[0], args[1], false, "")
 		},
 	}
+}
+
+func newVersionsUploadCmd() *cobra.Command {
+	c := &cobra.Command{
+		Use:   "upload <app> <file.wasm> [--version vX.Y.Z]",
+		Short: "Upload a .wasm as a new version of a wasm app (built by the Privasys builder)",
+		Long: `Uploads a WebAssembly module or component (.wasm, up to 32 MiB) as a new
+version of a wasm app. Privasys's public builder compiles it, and the version
+is deployable once that build succeeds. The .wasm's SHA-256 is printed.
+Optionally set --version to a strictly-incrementing semver (vX.Y.Z); omitted
+auto-bumps the patch.`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			version, _ := cmd.Flags().GetString("version")
+			return runWasmUpload(cmd, args[0], args[1], true, version)
+		},
+	}
+	c.Flags().String("version", "", "semver label vX.Y.Z (default: auto-bump the patch)")
+	return c
+}
+
+// runWasmUpload checks the .wasm locally, uploads it as the app's first
+// module or as a new version, and prints what the platform recorded.
+func runWasmUpload(cmd *cobra.Command, appRef, path string, asVersion bool, version string) error {
+	if err := api.CheckWasmFile(path); err != nil {
+		return err
+	}
+	env, err := loadEnv(cmd)
+	if err != nil {
+		return err
+	}
+	client, err := apiClient(cmd, env)
+	if err != nil {
+		return err
+	}
+	appID, err := resolveAppID(cmd.Context(), client, appRef)
+	if err != nil {
+		return err
+	}
+	var v map[string]interface{}
+	if asVersion {
+		v, err = client.UploadVersionWasm(cmd.Context(), appID, path, version)
+	} else {
+		v, err = client.UploadAppWasm(cmd.Context(), appID, path)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Uploaded. .wasm SHA-256: %s\nThe builder is compiling it; the version is deployable once its build succeeds ('apps builds').\n", output.Str(v, "wasm_hash"))
+	return output.Emit(env.Format, v, func() output.Table {
+		return kvTable(v, []string{"id", "semver", "version_number", "status", "wasm_hash", "build_id"})
+	})
 }
 
 func newAppsVersionsCmd() *cobra.Command {
@@ -443,6 +488,7 @@ func newAppsVersionsCmd() *cobra.Command {
 			},
 		},
 		newVersionsCreateCmd(),
+		newVersionsUploadCmd(),
 		newVersionsStageCmd(),
 		newVersionsConfirmSurfacesCmd(),
 		newVersionsPendingCmd(),
@@ -1730,7 +1776,7 @@ func newAppsDeployCmd() *cobra.Command {
 					return err
 				}
 				if len(vs) == 0 {
-					return fmt.Errorf("no versions; create one with `apps versions create` or `apps upload`")
+					return fmt.Errorf("no versions; create one with `apps versions create`, `apps versions upload` or `apps upload`")
 				}
 				if versionID = api.NewestVersionID(vs); versionID == "" {
 					return fmt.Errorf("the app's versions carry no version number: name the version")

@@ -148,8 +148,54 @@ func (c *Client) CheckName(ctx context.Context, name string) (map[string]interfa
 	return out, nil
 }
 
-// UploadCwasm uploads a .cwasm artifact for a wasm app (multipart field "file").
-func (c *Client) UploadCwasm(ctx context.Context, id, path string) (map[string]interface{}, error) {
+// MaxWasmUpload is the largest .wasm the platform takes (32 MiB).
+const MaxWasmUpload = 32 << 20
+
+// CheckWasmFile checks a .wasm before it is uploaded: the name must end in
+// .wasm, and the file must start with the WebAssembly magic ("\0asm") and be
+// no larger than MaxWasmUpload. The platform takes only .wasm files, which
+// its builder compiles; it never takes a compiled .cwasm.
+func CheckWasmFile(path string) error {
+	if !strings.EqualFold(filepath.Ext(path), ".wasm") {
+		return fmt.Errorf("%s: the file must be a .wasm (WebAssembly module or component)", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if st.Size() > MaxWasmUpload {
+		return fmt.Errorf("%s is %d bytes; the platform takes a .wasm of up to %d bytes (32 MiB)", path, st.Size(), MaxWasmUpload)
+	}
+	head := make([]byte, 4)
+	if _, err := io.ReadFull(f, head); err != nil || !bytes.Equal(head, []byte{0x00, 0x61, 0x73, 0x6d}) {
+		return fmt.Errorf("%s is not WebAssembly (it does not start with \\0asm)", path)
+	}
+	return nil
+}
+
+// UploadAppWasm uploads the first module of a wasm app as a .wasm (multipart
+// field "file"). The platform creates the app's first version and has its
+// builder compile it; the returned version carries the .wasm's SHA-256
+// (wasm_hash) and its build (build_id).
+func (c *Client) UploadAppWasm(ctx context.Context, id, path string) (map[string]interface{}, error) {
+	return c.uploadWasm(ctx, "/api/v1/apps/"+url.PathEscape(id)+"/wasm", path, "")
+}
+
+// UploadVersionWasm uploads a .wasm as a new version of a wasm app. version
+// is an optional semver label (vX.Y.Z); "" auto-bumps the patch.
+func (c *Client) UploadVersionWasm(ctx context.Context, id, path, version string) (map[string]interface{}, error) {
+	return c.uploadWasm(ctx, "/api/v1/apps/"+url.PathEscape(id)+"/versions/wasm", path, version)
+}
+
+func (c *Client) uploadWasm(ctx context.Context, route, path, version string) (map[string]interface{}, error) {
+	if err := CheckWasmFile(path); err != nil {
+		return nil, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -158,6 +204,11 @@ func (c *Client) UploadCwasm(ctx context.Context, id, path string) (map[string]i
 
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
+	if version != "" {
+		if err := mw.WriteField("version", version); err != nil {
+			return nil, err
+		}
+	}
 	fw, err := mw.CreateFormFile("file", filepath.Base(path))
 	if err != nil {
 		return nil, err
@@ -167,7 +218,7 @@ func (c *Client) UploadCwasm(ctx context.Context, id, path string) (map[string]i
 	}
 	mw.Close()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/v1/apps/"+id+"/upload", &buf)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+route, &buf)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +234,9 @@ func (c *Client) UploadCwasm(ctx context.Context, id, path string) (map[string]i
 		return nil, fmt.Errorf("upload error %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
 	var out map[string]interface{}
-	json.Unmarshal(data, &out)
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("upload: unreadable answer: %w", err)
+	}
 	return out, nil
 }
 

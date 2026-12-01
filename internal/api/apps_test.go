@@ -114,38 +114,86 @@ func TestSchemaUnwrap(t *testing.T) {
 // App function calls are direct over RA-TLS now (internal/ratls.Call); there
 // is no control-plane RPC method to test here.
 
-func TestUploadCwasm(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "app.cwasm")
-	if err := os.WriteFile(path, []byte("\x00asm-bytes"), 0o600); err != nil {
+func writeWasm(t *testing.T, name string, data []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, done := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		mt, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if mt != "multipart/form-data" {
-			t.Fatalf("not multipart: %s", r.Header.Get("Content-Type"))
-		}
-		if err := r.ParseMultipartForm(1 << 20); err != nil {
+	return path
+}
+
+func TestUploadWasm(t *testing.T) {
+	path := writeWasm(t, "app.wasm", []byte("\x00asm\x01\x00\x00\x00"))
+	for _, c := range []struct {
+		route, version string
+		upload         func(*Client) (map[string]interface{}, error)
+	}{
+		{"/api/v1/apps/app-1/wasm", "", func(c *Client) (map[string]interface{}, error) {
+			return c.UploadAppWasm(context.Background(), "app-1", path)
+		}},
+		{"/api/v1/apps/app-1/versions/wasm", "v1.2.3", func(c *Client) (map[string]interface{}, error) {
+			return c.UploadVersionWasm(context.Background(), "app-1", path, "v1.2.3")
+		}},
+	} {
+		cl, done := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != c.route {
+				t.Fatalf("unexpected %s %s", r.Method, r.URL.Path)
+			}
+			mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if mt != "multipart/form-data" {
+				t.Fatalf("not multipart: %s", r.Header.Get("Content-Type"))
+			}
+			if err := r.ParseMultipartForm(1 << 20); err != nil {
+				t.Fatal(err)
+			}
+			f, hdr, err := r.FormFile("file")
+			if err != nil {
+				t.Fatalf("FormFile: %v", err)
+			}
+			defer f.Close()
+			if hdr.Filename != "app.wasm" {
+				t.Errorf("filename %q", hdr.Filename)
+			}
+			if got := r.FormValue("version"); got != c.version {
+				t.Errorf("version %q, want %q", got, c.version)
+			}
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]interface{}{"id": "v-1", "wasm_hash": "deadbeef", "status": "building"})
+		})
+		v, err := c.upload(cl)
+		done()
+		if err != nil {
 			t.Fatal(err)
 		}
-		f, hdr, err := r.FormFile("file")
-		if err != nil {
-			t.Fatalf("FormFile: %v", err)
+		if v["wasm_hash"] != "deadbeef" {
+			t.Fatalf("got %v", v)
 		}
-		defer f.Close()
-		if hdr.Filename != "app.cwasm" {
-			t.Errorf("filename %q", hdr.Filename)
-		}
-		_ = params
-		json.NewEncoder(w).Encode(map[string]interface{}{"id": "app-1", "cwasm_hash": "deadbeef"})
+	}
+}
+
+// Only a .wasm is sent: a .cwasm, or a file that is not WebAssembly, is
+// refused before anything reaches the platform.
+func TestUploadWasmChecksTheFileFirst(t *testing.T) {
+	cl, done := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("a refused file reached the platform: %s %s", r.Method, r.URL.Path)
 	})
 	defer done()
-	app, err := c.UploadCwasm(context.Background(), "app-1", path)
-	if err != nil {
-		t.Fatal(err)
+	for _, path := range []string{
+		writeWasm(t, "app.cwasm", []byte("\x00asm\x01\x00\x00\x00")),
+		writeWasm(t, "app.wasm", []byte("\x7fELF\x02\x01\x01\x00")),
+		writeWasm(t, "app.wasm", []byte("\x00a")),
+		filepath.Join(t.TempDir(), "missing.wasm"),
+	} {
+		if _, err := cl.UploadAppWasm(context.Background(), "app-1", path); err == nil {
+			t.Errorf("%s was uploaded", path)
+		}
+		if _, err := cl.UploadVersionWasm(context.Background(), "app-1", path, ""); err == nil {
+			t.Errorf("%s was uploaded as a version", path)
+		}
 	}
-	if app["cwasm_hash"] != "deadbeef" {
-		t.Fatalf("got %v", app)
+	if err := CheckWasmFile(writeWasm(t, "APP.WASM", []byte("\x00asm\x0d\x00\x01\x00"))); err != nil {
+		t.Errorf("a component was refused: %v", err)
 	}
 }
 
