@@ -3,7 +3,8 @@
 #
 # Release config for the Privasys CLI. `goreleaser release` builds signed
 # (checksummed) cross-platform binaries and publishes a GitHub release on a
-# `v*` tag. Windows binaries are unsigned for now (no Authenticode cert).
+# `v*` tag. Windows binaries are Authenticode-signed once Azure Artifact
+# Signing is set up (scripts/sign-windows.sh).
 version: 2
 
 project_name: privasys
@@ -26,6 +27,14 @@ builds:
       - -X github.com/Privasys/cli/internal/cmd.Commit={{ .ShortCommit }}
       - -X github.com/Privasys/cli/internal/cmd.Date={{ .CommitDate }}
     mod_timestamp: "{{ .CommitTimestamp }}"
+    # Windows binaries are Authenticode-signed here, before they are archived
+    # and checksummed, so the zip, checksums.txt and the winget manifest all
+    # carry the signed file (scripts/sign-windows.sh; a no-op for other OSes
+    # and when the release job has no signing set up).
+    hooks:
+      post:
+        - cmd: sh ./scripts/sign-windows.sh "{{ .Os }}" "{{ .Path }}"
+          output: true
 
 archives:
   - id: default

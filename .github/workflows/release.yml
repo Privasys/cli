@@ -22,8 +22,52 @@ env:
   GOSUMDB: "sum.golang.org"
 
 jobs:
-  goreleaser:
+  # The tests run the code and its dependencies, so they run in a job of their
+  # own that cannot request an OIDC token: only the release job below can sign.
+  test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout cli
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: cli
+
+      - name: Checkout ra-tls-clients (sibling for the go.mod replace)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: Privasys/ra-tls-clients
+          ref: v0.12.0
+          path: ra-tls-clients
+
+      - name: Checkout enclave-vaults-client (sibling for the go.mod replace)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: Privasys/enclave-vaults-client
+          # Same pin as the release job below; move both together.
+          ref: 38413ab8ab63ebcabb31520c70e49cfc4c011faa
+          path: enclave-vaults-client
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: cli/go.mod
+
+      - name: Test
+        working-directory: cli
+        run: go test ./...
+
+  goreleaser:
+    needs: test
+    runs-on: ubuntu-latest
+    # The Azure federated credential trusts this environment only; restrict
+    # the environment to v* tags in the repository settings.
+    environment: release
+    permissions:
+      contents: write
+      # For the Azure sign-in that signs the Windows binaries (OIDC, no secret).
+      id-token: write
     steps:
       - name: Checkout cli
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -56,9 +100,24 @@ jobs:
         with:
           go-version-file: cli/go.mod
 
-      - name: Test
-        working-directory: cli
-        run: go test ./...
+      # Windows binaries are Authenticode-signed with Azure Artifact Signing.
+      # Without the environment's AZURE_CLIENT_ID variable these two steps are
+      # skipped and the binaries ship unsigned, as before.
+      - name: Sign in to Azure for code signing
+        if: ${{ vars.AZURE_CLIENT_ID != '' }}
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Fetch jsign (pinned by SHA-256)
+        if: ${{ vars.AZURE_CLIENT_ID != '' }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/jsign.jar" https://github.com/ebourg/jsign/releases/download/7.6/jsign-7.6.jar
+          echo "6cf58aa080e7ff82656f320cff8d4a3bff30408df8766806dcba3740dd839fa5  $RUNNER_TEMP/jsign.jar" | sha256sum -c -
+          echo "JSIGN_JAR=$RUNNER_TEMP/jsign.jar" >> "$GITHUB_ENV"
 
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         with:
@@ -76,6 +135,11 @@ jobs:
           # Classic PAT (public_repo) for the winget pull request from
           # Privasys/winget-pkgs to microsoft/winget-pkgs. Empty = winget skipped.
           WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          # Read by scripts/sign-windows.sh (the build hook). Not secrets: the
+          # credential is the OIDC sign-in above, which only this job can make.
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
 
       # Microsoft's policy bot asks for its CLA on every winget pull request,
       # not once per account. privasys-bot accepts it for Privasys, but only
