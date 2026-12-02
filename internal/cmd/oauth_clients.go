@@ -102,16 +102,17 @@ func emitFederation(cmd *cobra.Command, env *Env, res map[string]interface{}) er
 		return output.Emit(env.Format, res, nil)
 	}
 	out := cmd.OutOrStdout()
+	get := func(k string) string { return output.Cell(output.Str(res, k)) }
 	if res["active"] == false {
-		fmt.Fprintf(out, "%s: certificate prepared; the platform's registration signs people in until --client-id and --tenant are set\n", output.Str(res, "provider"))
+		fmt.Fprintf(out, "%s: certificate prepared; the platform's registration signs people in until --client-id and --tenant are set\n", get("provider"))
 	} else {
-		fmt.Fprintf(out, "%s: %s in tenant %s, credential %s\n", output.Str(res, "provider"), output.Str(res, "client_id"), output.Str(res, "tenant"), output.Str(res, "credential_kind"))
+		fmt.Fprintf(out, "%s: %s in tenant %s, credential %s\n", get("provider"), get("client_id"), get("tenant"), get("credential_kind"))
 	}
-	if exp := output.Str(res, "expires_at"); exp != "" {
+	if exp := get("expires_at"); exp != "" {
 		fmt.Fprintf(out, "Certificate expires %s\n", exp)
 	}
 	if pem := output.Str(res, "certificate"); pem != "" {
-		fmt.Fprintf(out, "\nUpload this certificate to the app registration (Certificates & secrets):\n\n%s\n", pem)
+		fmt.Fprintf(out, "\nUpload this certificate to the app registration (Certificates & secrets):\n\n%s\n", output.Clean(pem))
 	}
 	if res["rotation_pending"] == true {
 		fmt.Fprintln(out, "The old key keeps signing. After uploading, run: privasys oauth-clients federation confirm-rotation <client-id> <provider>")

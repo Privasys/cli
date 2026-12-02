@@ -573,11 +573,26 @@ func emitFanout(cmd *cobra.Command, env *Env, res map[string]interface{}, verb s
 
 // confirm asks a y/N question. It refuses to guess in non-interactive contexts
 // (--no-input or a non-TTY), where the caller must pass an explicit --yes.
+// showPending shows what a promote is about to approve. When the owner will be
+// asked, it is shown whatever the output format or --quiet: nobody is asked to
+// approve what they were not shown.
+func showPending(cmd *cobra.Command, env *Env, pend interface{}, asking bool) error {
+	if !asking && (env.Quiet || env.Format != "table") {
+		return nil
+	}
+	buf, err := json.MarshalIndent(pend, "", "  ")
+	if err != nil {
+		return fmt.Errorf("the measurement to approve cannot be shown: %w", err)
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "Measurement to approve (check the digest against your build):\n%s\n", output.Visible(string(buf)))
+	return nil
+}
+
 func confirm(cmd *cobra.Command, env *Env, prompt string) (bool, error) {
 	if env.NoInput || !stdoutIsTTY() {
 		return false, fmt.Errorf("refusing to prompt; pass --yes to proceed")
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "%s [y/N] ", prompt)
+	fmt.Fprintf(cmd.ErrOrStderr(), "%s [y/N] ", output.Visible(prompt))
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	line = strings.ToLower(strings.TrimSpace(line))
 	return line == "y" || line == "yes", nil
@@ -637,10 +652,8 @@ control or for scripting.`,
 			if err != nil {
 				return err
 			}
-			if !env.Quiet && env.Format == "table" {
-				if buf, mErr := json.MarshalIndent(pend, "", "  "); mErr == nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "Measurement to approve (review the digest against your build):\n%s\n", buf)
-				}
+			if err := showPending(cmd, env, pend, !yes); err != nil {
+				return err
 			}
 
 			if !yes {
@@ -753,10 +766,8 @@ version loads cleanly with no locked-data window.`,
 				if perr != nil {
 					return perr
 				}
-				if !env.Quiet && env.Format == "table" {
-					if buf, mErr := json.MarshalIndent(pend, "", "  "); mErr == nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "Measurement to approve (check the digest against your build):\n%s\n", buf)
-					}
+				if err := showPending(cmd, env, pend, !yes); err != nil {
+					return err
 				}
 				if !yes {
 					ok, cErr := confirm(cmd, env, fmt.Sprintf("Promote pending #%d for %s? This authorises the data key for the new version.", pendingID, args[0]))
@@ -873,10 +884,10 @@ generation authorises).`,
 			deleteOldKey(cmd, env, client, appID, res)
 			if !env.Quiet && env.Format == "table" {
 				if nh := output.Str(res, "new_handle"); nh != "" {
-					fmt.Fprintf(cmd.ErrOrStderr(), "rotated to %s\n", nh)
+					fmt.Fprintf(cmd.ErrOrStderr(), "rotated to %s\n", output.Cell(nh))
 				}
 				if warn := output.Str(res, "warning"); warn != "" {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warn)
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", output.Clean(warn))
 				}
 			}
 			return output.Emit(env.Format, res, func() output.Table {
@@ -1104,7 +1115,7 @@ running. Defaults to the currently-active constellation.`,
 			deleteOldKey(cmd, env, client, appID, res)
 			if !env.Quiet && env.Format == "table" {
 				if w := output.Str(res, "warning"); w != "" {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", output.Clean(w))
 				}
 			}
 			return output.Emit(env.Format, res, func() output.Table {
@@ -1879,7 +1890,7 @@ func newAppsDeployCmd() *cobra.Command {
 			}
 			// Surface an oversubscription heads-up (instance deploys only).
 			if w := output.Str(dep, "warning"); w != "" && !env.Quiet {
-				fmt.Fprintln(cmd.ErrOrStderr(), w)
+				fmt.Fprintln(cmd.ErrOrStderr(), output.Clean(w))
 			}
 			if !watch {
 				return output.Emit(env.Format, dep, func() output.Table {

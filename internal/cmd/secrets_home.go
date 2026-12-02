@@ -107,7 +107,7 @@ still need before it expires (privasys secrets renew).`,
 				return err
 			}
 			if info.Warning != "" {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+info.Warning)
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+output.Clean(info.Warning))
 			}
 			onActive := active != nil && active.ID == dir.ID
 			out := map[string]any{
@@ -165,7 +165,7 @@ An expired secret cannot be renewed: its value can no longer be exported.`,
 				return err
 			}
 			if info.Warning != "" {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+info.Warning)
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+output.Clean(info.Warning))
 			}
 			if exp, perr := time.Parse(time.RFC3339, info.ExpiresAt); perr == nil && !exp.After(time.Now()) {
 				return fmt.Errorf("secret %s expired on %s and can no longer be exported; create a new one", args[0], exp.Format("2006-01-02"))

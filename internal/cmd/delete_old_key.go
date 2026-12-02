@@ -55,7 +55,7 @@ func deleteOldKey(cmd *cobra.Command, env *Env, client *api.Client, appID string
 	note := func(key, msg string) {
 		res[key] = msg
 		if !env.Quiet {
-			fmt.Fprintln(cmd.ErrOrStderr(), msg)
+			fmt.Fprintln(cmd.ErrOrStderr(), output.Clean(msg))
 		}
 	}
 	if err := approveAndDeleteOldKey(cmd, env, client, appID, res, da); err != nil {

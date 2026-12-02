@@ -4,9 +4,11 @@
 package output
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -20,8 +22,9 @@ func hidden(r rune) bool {
 // Clean makes text that someone else wrote (an enclave, the attestation
 // server, another account) safe to print: every hidden character is dropped
 // except newline and tab, and invalid UTF-8 becomes U+FFFD. Everything remote
-// that reaches a terminal goes through it, or through Cell or CleanWriter;
-// JSON output needs none of them, its encoder escapes controls.
+// that reaches a terminal goes through it, or through Cell or CleanWriter,
+// except what a person decides on: that is never altered, see Visible. JSON
+// and YAML output escape the same characters (writeJSON, writeYAML).
 func Clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && hidden(r) {
@@ -39,6 +42,43 @@ func Cell(s string) string {
 		}
 		return r
 	}, Clean(s))
+}
+
+// Visible is for what a person reads before they decide (an approval, a
+// promote, a list of routes). Dropping a character there would show something
+// other than what they approve, so each hidden one is written out instead
+// ("\u202e"), and a byte that is not UTF-8 as "\xNN". Newline and tab stay.
+func Visible(s string) string { return visible(s, false) }
+
+// VisibleLine is Visible for one value on a line: newline and tab are written
+// out too, so a value cannot add a line of its own to the screen.
+func VisibleLine(s string) string { return visible(s, true) }
+
+func visible(s string, line bool) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, "\\x%02x", s[i])
+		case hidden(r) && (line || r != '\n' && r != '\t'):
+			b.WriteString(escapeRune(r))
+		default:
+			b.WriteString(s[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
+// escapeRune is the JSON escape of a character: \uXXXX, as a surrogate pair
+// above U+FFFF.
+func escapeRune(r rune) string {
+	if r > 0xffff {
+		hi, lo := utf16.EncodeRune(r)
+		return fmt.Sprintf("\\u%04x\\u%04x", hi, lo)
+	}
+	return fmt.Sprintf("\\u%04x", r)
 }
 
 // CleanWriter cleans a stream (logs, an app's response) on its way to a

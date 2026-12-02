@@ -5,22 +5,26 @@ package output
 
 import (
 	"bytes"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestCleanDropsWhatActsOnATerminal(t *testing.T) {
 	for in, want := range map[string]string{
-		"plain\ttext\nline":  "plain\ttext\nline",
-		"\x1b[31mred\x1b[0m": "[31mred[0m",
-		"\x1b]0;title\x07x":  "]0;titlex",
-		"over\rwrite\b":      "overwrite",
-		"c1 \u009b31m":       "c1 31m",
-		"raw c1 \x9b31m":     "raw c1 �31m",
-		"bidi ‮gnp.exe":      "bidi gnp.exe",
-		"zero​width line":    "zerowidthline",
-		"héllo ✓ 日本":         "héllo ✓ 日本",
+		"plain\ttext\nline":         "plain\ttext\nline",
+		"\x1b[31mred\x1b[0m":        "[31mred[0m",
+		"\x1b]0;title\x07x":         "]0;titlex",
+		"over\rwrite\b":             "overwrite",
+		"c1 \u009b31m":              "c1 31m",
+		"raw c1 \x9b31m":            "raw c1 �31m",
+		"bidi \u202egnp.exe":        "bidi gnp.exe",
+		"zero\u200bwidth\u2028line": "zerowidthline",
+		"héllo ✓ 日本":                "héllo ✓ 日本",
 	} {
 		if got := Clean(in); got != want {
 			t.Errorf("Clean(%q) = %q, want %q", in, got, want)
@@ -33,7 +37,7 @@ func TestCleanDropsWhatActsOnATerminal(t *testing.T) {
 
 // However a stream is cut, the result is what Clean gives for the whole.
 func TestCleanWriterAcrossAnyCut(t *testing.T) {
-	const in = "日本\x1b[2Jé\u009b‮✓\xff end\xe6\x97"
+	const in = "日本\x1b[2Jé\u009b\u202e✓\xff end\xe6\x97"
 	for size := 1; size <= len(in); size++ {
 		var out bytes.Buffer
 		w := &CleanWriter{w: &out}
@@ -44,9 +48,59 @@ func TestCleanWriterAcrossAnyCut(t *testing.T) {
 			}
 		}
 		_ = w.Close()
-		if got := out.String(); strings.ToValidUTF8(got, "") != got || strings.ContainsAny(got, "\x1b\u009b‮") || !strings.HasPrefix(got, "日本[2Jé✓") {
+		if got := out.String(); strings.ToValidUTF8(got, "") != got || strings.ContainsAny(got, "\x1b\u009b\u202e") || !strings.HasPrefix(got, "日本[2Jé✓") {
 			t.Errorf("cut every %d: %q", size, got)
 		}
+	}
+}
+
+// What a person decides on keeps every character, written out.
+func TestVisible(t *testing.T) {
+	const in = "a\x1b[2J\u009b1A\u202eb\x7f\U000e0041\n\t\xff"
+	if got, want := Visible(in), `a\u001b[2J\u009b1A\u202eb\u007f\udb40\udc41`+"\n\t"+`\xff`; got != want {
+		t.Errorf("Visible = %q, want %q", got, want)
+	}
+	if got := VisibleLine("a\nKey: other\t"); got != `a\u000aKey: other\u0009` {
+		t.Errorf("VisibleLine = %q", got)
+	}
+	if Visible("héllo 日本 ✓\n") != "héllo 日本 ✓\n" {
+		t.Error("plain text was changed")
+	}
+}
+
+// Structured output shows no hidden character raw, and reads back unchanged.
+func TestStructuredOutputEscapesHidden(t *testing.T) {
+	const s = "a\x1b\u0085\u009b\u200b\u202e\u2028\x7f\U000e0041é\nb"
+	in := map[string]interface{}{"k" + s: s, "list": []interface{}{s, "plain", 1.5, true}, "n": map[string]interface{}{"x": "y"}}
+	for _, format := range []string{"json", "yaml"} {
+		var buf bytes.Buffer
+		if err := Write(&buf, format, in); err != nil {
+			t.Fatal(err)
+		}
+		if Visible(buf.String()) != buf.String() {
+			t.Errorf("%s still holds a hidden character: %q", format, buf.String())
+		}
+		var out map[string]interface{}
+		var err error
+		if format == "json" {
+			err = json.Unmarshal(buf.Bytes(), &out)
+		} else {
+			err = yaml.Unmarshal(buf.Bytes(), &out)
+		}
+		if err != nil || !reflect.DeepEqual(in, out) {
+			t.Errorf("%s reads back as %#v (%v)", format, out, err)
+		}
+	}
+	// Raw JSON from elsewhere may hold bytes that are not text: still JSON.
+	var raw bytes.Buffer
+	if err := Write(&raw, "json", json.RawMessage("{\"a\":\"ÿ\u009b\"}")); err != nil || !json.Valid(raw.Bytes()) || Visible(raw.String()) != raw.String() {
+		t.Errorf("raw message: %q, %v", raw.String(), err)
+	}
+	// A value with nothing to escape is written as before.
+	var plain bytes.Buffer
+	_ = Write(&plain, "yaml", map[string]interface{}{"a": "b: c", "z": 1})
+	if plain.String() != "a: 'b: c'\nz: 1\n" {
+		t.Errorf("yaml = %q", plain.String())
 	}
 }
 

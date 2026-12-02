@@ -21,6 +21,7 @@ import (
 
 	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/auth"
+	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/seckey"
 	"github.com/Privasys/cli/internal/secrets"
 )
@@ -474,12 +475,18 @@ func approveRequest(cmd *cobra.Command, env *Env, req secrets.ApprovalRequest, o
 		return err
 	}
 
+	// What is signed is shown exactly as it is: a key name or a text that
+	// holds a character nobody can see is not approved at all. The rest (the
+	// new rules, a build's values) is shown with such characters written out.
+	if err := refuseHidden(req.Handle, text); err != nil {
+		return err
+	}
 	fmt.Fprintf(errOut, "\nKey:        %s\n", req.Handle)
-	fmt.Fprintf(errOut, "Operation:  %s\n", change)
+	fmt.Fprintf(errOut, "Operation:  %s\n", output.Visible(change))
 	fmt.Fprintf(errOut, "Policy:     version %d (%s)\n", cur.Version, shortPD(cur.PD))
-	fmt.Fprintf(errOut, "Vaults:     %s, build %s\n", dir.Name, dir.MRENCLAVE)
+	fmt.Fprintf(errOut, "Vaults:     %s, build %s\n", output.VisibleLine(dir.Name), output.VisibleLine(dir.MRENCLAVE))
 	for i, ep := range dir.Endpoints {
-		fmt.Fprintf(errOut, "            %s, member %s\n", ep, shortPD(members[i]))
+		fmt.Fprintf(errOut, "            %s, member %s\n", output.VisibleLine(ep), shortPD(members[i]))
 	}
 	fmt.Fprintf(errOut, "Expires:    %s (in %d s)\n", time.Unix(req.Exp, 0).UTC().Format(time.RFC3339), req.Exp-now)
 	fmt.Fprintf(errOut, "Your key:   %q (manager %d)\n\nThe exact text your security key signs:\n%s\n\n", credLabel(cred), slot, text)
@@ -519,12 +526,25 @@ func approveRequest(cmd *cobra.Command, env *Env, req secrets.ApprovalRequest, o
 	return nil
 }
 
+// refuseHidden refuses to show or sign a key handle or a text with characters
+// that do not show: an escape sequence there could rewrite the very lines the
+// approver reads. The text has lines of its own, a handle has none.
+func refuseHidden(handle, text string) error {
+	if output.VisibleLine(handle) != handle {
+		return fmt.Errorf("the key's name holds hidden characters (%s): refused, nothing was signed", output.VisibleLine(handle))
+	}
+	if output.Visible(text) != text {
+		return errors.New("the text to sign holds hidden characters: refused, nothing was signed")
+	}
+	return nil
+}
+
 // confirmOnStdin asks on the terminal, whatever stdout is.
 func confirmOnStdin(cmd *cobra.Command, env *Env, prompt string) (bool, error) {
 	if env.NoInput {
 		return false, errors.New("an approval is never given without a prompt: run this command interactively")
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "%s [y/N] ", prompt)
+	fmt.Fprintf(cmd.ErrOrStderr(), "%s [y/N] ", output.Visible(prompt))
 	var line string
 	_, _ = fmt.Fscanln(os.Stdin, &line)
 	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes"), nil

@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/Privasys/enclave-vaults-client/go/vault"
+
+	"github.com/Privasys/cli/internal/output"
 )
 
 // Pinned wallet holders (wire formats §13): a key whose rule for an operation
@@ -175,7 +177,7 @@ func syncHolder(ctx context.Context, clients map[string]*vault.Client, holderID 
 			if _, err := c.PutHolderStatements(ctx, holderID, statements); err != nil {
 				for _, s := range statements {
 					if _, err := c.PutHolderStatements(ctx, holderID, []vault.SignedStatement{s}); err != nil {
-						fmt.Fprintf(out, "%s refused a statement of holder %s…: %v\n", ep, holderID[:12], err)
+						fmt.Fprintf(out, "%s refused a statement of holder %s…: %s\n", ep, output.Cell(holderID[:12]), output.Clean(err.Error()))
 					}
 				}
 			}

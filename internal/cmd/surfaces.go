@@ -62,9 +62,9 @@ func printSurfaces(cmd *cobra.Command, r *api.SurfacesRefusal) {
 	fmt.Fprintln(w, "The platform gateway reads traffic on these routes; the enclave serves them anonymously.")
 	for _, e := range r.Entries {
 		if added[e] {
-			fmt.Fprintf(w, "  %s  (new)\n", e)
+			fmt.Fprintf(w, "  %s  (new)\n", output.VisibleLine(e))
 		} else {
-			fmt.Fprintf(w, "  %s\n", e)
+			fmt.Fprintf(w, "  %s\n", output.VisibleLine(e))
 		}
 	}
 }

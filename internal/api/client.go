@@ -190,14 +190,12 @@ func (e *StatusError) reason() string {
 		Error   string `json:"error"`
 		Message string `json:"message"`
 	}
-	if json.Unmarshal(e.Body, &doc) == nil {
-		if doc.Message != "" {
-			return doc.Message
-		}
-		return doc.Error
-	}
 	s := strings.TrimSpace(string(e.Body))
-	if strings.HasPrefix(s, "<") {
+	if json.Unmarshal(e.Body, &doc) == nil {
+		if s = doc.Message; s == "" {
+			s = doc.Error
+		}
+	} else if strings.HasPrefix(s, "<") {
 		return "" // a proxy's HTML page
 	}
 	if r := []rune(s); len(r) > 300 {

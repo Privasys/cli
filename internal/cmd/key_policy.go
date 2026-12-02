@@ -215,7 +215,7 @@ func directKeyPolicyChange(cmd *cobra.Command, env *Env, client *api.Client, han
 			strings.Join(plan.Done, ", "), strings.Join(plan.ToUpdate, ", "))
 	}
 	if !yes {
-		ok, cErr := confirm(cmd, env, fmt.Sprintf("%s (%s, on %s)? [y/N] ", summary, handle, dir.Name))
+		ok, cErr := confirm(cmd, env, fmt.Sprintf("%s (%s, on %s)?", summary, handle, dir.Name))
 		if cErr != nil {
 			return cErr
 		}

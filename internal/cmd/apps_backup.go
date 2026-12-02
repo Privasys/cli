@@ -73,11 +73,11 @@ app running; the response shows the move.`,
 				return err
 			}
 			if w, ok := v["warning"].(string); ok && w != "" && !env.Quiet {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", w)
+				fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", output.Clean(w))
 			}
 			if m, ok := v["move"].(map[string]interface{}); ok && !env.Quiet {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Moving the backups to %s; the policy shows %s until the move succeeds.\n",
-					output.Str(m, "to"), output.Str(v, "redundancy"))
+					output.Cell(output.Str(m, "to")), output.Cell(output.Str(v, "redundancy")))
 			}
 			return output.Emit(env.Format, v, func() output.Table {
 				return kvTable(v, []string{"enabled", "interval", "retention", "redundancy", "applied", "updated_at"})

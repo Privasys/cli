@@ -15,6 +15,7 @@ import (
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 
 	"github.com/Privasys/cli/internal/auth"
+	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/secrets"
 )
 
@@ -235,12 +236,12 @@ func (r *approvalRun) preview(ctx context.Context) error {
 	if len(problems) > 0 {
 		return fmt.Errorf("%d could not be listed:\n%s", len(problems), strings.Join(problems, "\n"))
 	}
-	fmt.Fprintf(r.Out, "\n%s: a real run would carry out %d operations (those whose key asks for a step-up under one approval)\n", r.Label, len(ops))
+	fmt.Fprintf(r.Out, "\n%s: a real run would carry out %d operations (those whose key asks for a step-up under one approval)\n", output.VisibleLine(r.Label), len(ops))
 	for _, op := range ops {
 		fmt.Fprintf(r.Out, "\n  %s\n", op.Kind)
 		for _, field := range [][2]string{{"enclave", op.Enclave}, {"app", op.App}, {"version id", op.Version}, {"handle", op.Handle}} {
 			if field[1] != "" {
-				fmt.Fprintf(r.Out, "    %-11s %s\n", field[0], field[1])
+				fmt.Fprintf(r.Out, "    %-11s %s\n", field[0], output.VisibleLine(field[1]))
 			}
 		}
 	}
@@ -316,7 +317,7 @@ func (r *approvalRun) approveAndApply(ctx context.Context, ops []*approvalOp) ([
 		}
 		results, err := r.approveBatch(ctx, group)
 		if errors.Is(err, secrets.ErrBatchUnavailable) {
-			fmt.Fprintf(r.Out, "%v: approving one by one.\n", err)
+			fmt.Fprintf(r.Out, "%s: approving one by one.\n", output.Clean(err.Error()))
 			r.OneByOne = true
 			var rest []*approvalOp
 			for _, gr := range groups[g:] {
@@ -424,7 +425,7 @@ func (r *approvalRun) applyOneByOne(ctx context.Context, ops []*approvalOp) ([]a
 		if err != nil {
 			return nil, err
 		}
-		fmt.Fprintf(r.Out, "\n[%d/%d] %s: %s\n", i+1, len(ops), op.Kind, op.Name)
+		fmt.Fprintf(r.Out, "\n[%d/%d] %s: %s\n", i+1, len(ops), op.Kind, output.VisibleLine(op.Name))
 		var token string
 		if op.App != nil {
 			token, err = secrets.RequestAppPolicyApproval(ctx, r.Issuer, bearer, *op.App, r.Open, r.Out)
@@ -503,22 +504,23 @@ func (r *approvalRun) forEach(n int, fn func(i int)) {
 }
 
 func (r *approvalRun) printSummary(ops []*approvalOp) {
-	fmt.Fprintf(r.Out, "\n%s: %d operations\n", r.Label, len(ops))
+	fmt.Fprintf(r.Out, "\n%s: %d operations\n", output.VisibleLine(r.Label), len(ops))
 	for _, op := range ops {
-		fmt.Fprintf(r.Out, "  %-20s %s\n", op.Kind, op.Name)
+		fmt.Fprintf(r.Out, "  %-20s %s\n", op.Kind, output.VisibleLine(op.Name))
 	}
 }
 
 // printOperations shows exactly what an approval would bind.
 func (r *approvalRun) printOperations(ops []*approvalOp) {
-	fmt.Fprintf(r.Out, "\n%s: %d operations, none approved\n", r.Label, len(ops))
+	fmt.Fprintf(r.Out, "\n%s: %d operations, none approved\n", output.VisibleLine(r.Label), len(ops))
 	for _, op := range ops {
+		name, handle := output.VisibleLine(op.Name), output.VisibleLine(op.Handle)
 		if op.Admitted {
-			fmt.Fprintf(r.Out, "\n  %s: %s\n    handle              %s\n    already admits it, nothing to approve\n", op.Kind, op.Name, op.Handle)
+			fmt.Fprintf(r.Out, "\n  %s: %s\n    handle              %s\n    already admits it, nothing to approve\n", op.Kind, name, handle)
 			continue
 		}
 		fmt.Fprintf(r.Out, "\n  %s: %s\n    operation           %s\n    handle              %s\n    measurement_digest  %s\n    policy_version      %d\n",
-			op.Kind, op.Name, op.Operation, op.Handle, op.MeasurementDigest, op.PolicyVersion)
+			op.Kind, name, op.Operation, handle, output.VisibleLine(op.MeasurementDigest), op.PolicyVersion)
 	}
 }
 
@@ -536,7 +538,7 @@ func (r *approvalRun) report(results []approvalResult) map[string]bool {
 		if detail != "" {
 			detail = ": " + detail
 		}
-		fmt.Fprintf(r.Out, "  %s %-20s %s%s\n", line, res.op.Kind, res.op.Name, detail)
+		fmt.Fprintf(r.Out, "  %s %-20s %s%s\n", line, res.op.Kind, output.VisibleLine(res.op.Name), output.Visible(detail))
 	}
 	return failed
 }

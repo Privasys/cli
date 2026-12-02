@@ -57,7 +57,7 @@ it, and checks the result afterwards.`,
 				what = "Accept the TCB floor plus " + strings.Join(statuses, ", ") + " for this key"
 			}
 			if !yes {
-				ok, cErr := confirm(cmd, env, what+" on "+args[0]+"? [y/N] ")
+				ok, cErr := confirm(cmd, env, what+" on "+args[0]+"?")
 				if cErr != nil {
 					return cErr
 				}
@@ -126,7 +126,7 @@ it, and checks the result afterwards.`,
 				what = "Require a promote for every new measurement of this key"
 			}
 			if !yes {
-				ok, cErr := confirm(cmd, env, what+" ("+args[0]+")? [y/N] ")
+				ok, cErr := confirm(cmd, env, what+" ("+args[0]+")?")
 				if cErr != nil {
 					return cErr
 				}

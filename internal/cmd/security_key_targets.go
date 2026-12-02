@@ -13,6 +13,7 @@ import (
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 
 	"github.com/Privasys/cli/internal/api"
+	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/secrets"
 )
 
@@ -79,7 +80,7 @@ func credentialApprovalTarget(req secrets.ApprovalRequest, cur secrets.MemberPol
 		if target, err = vault.UpdatePolicyFromTarget(cur.PD, newPD); err != nil {
 			return "", "", err
 		}
-		return target, "CHANGE the key's rules (" + strings.Join(changedFields(cur.Raw, req.NewPolicy), ", ") + "). The new rules:\n" + indentJSON(req.NewPolicy), nil
+		return target, "CHANGE the key's rules (" + output.VisibleLine(strings.Join(changedFields(cur.Raw, req.NewPolicy), ", ")) + "). The new rules:\n" + indentJSON(req.NewPolicy), nil
 	case vault.BindPromote:
 		if req.PendingID == nil {
 			return "", "", errors.New("the request names no staged build")
@@ -113,6 +114,9 @@ func credentialApprovalTarget(req secrets.ApprovalRequest, cur secrets.MemberPol
 		}
 		if req.NewPolicy != nil || req.PendingID != nil {
 			return "", "", errors.New("a delete_after request names only its successor")
+		}
+		if err := refuseHidden(req.SuccessorHandle, ""); err != nil {
+			return "", "", err
 		}
 		held, err := r.Successor(req.SuccessorHandle)
 		if err != nil {
@@ -161,7 +165,8 @@ func policyOwner(policy json.RawMessage) (any, error) {
 }
 
 // describeProfile says what a build is: its measurements, the OIDs it must
-// carry, and the machines it may run on.
+// carry, and the machines it may run on. Its values come from whoever staged
+// it, so the whole is one line with nothing hidden.
 func describeProfile(p vault.AttestationProfile) string {
 	var ms []string
 	for _, m := range p.Measurements {
@@ -218,7 +223,7 @@ func describeProfile(p vault.AttestationProfile) string {
 	} else {
 		s += "; only on machines " + strings.Join(p.AllowedPlatformIDs, ", ")
 	}
-	return s
+	return output.VisibleLine(s)
 }
 
 // currentBuilds lists the builds a key is released to today.

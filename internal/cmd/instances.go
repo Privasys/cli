@@ -191,10 +191,7 @@ func newInstancesDeleteCmd() *cobra.Command {
 				return err
 			}
 			return output.Emit(env.Format, res, func() output.Table {
-				if msg := output.Str(res, "message"); msg != "" {
-					fmt.Fprintln(cmd.OutOrStdout(), msg)
-				}
-				return output.Table{}
+				return kvTable(res, []string{"id", "status", "message"})
 			})
 		},
 	}

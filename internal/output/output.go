@@ -7,6 +7,7 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -41,17 +42,78 @@ func Write(w io.Writer, format string, v interface{}) error {
 	return writeJSON(w, v)
 }
 
+// writeJSON writes v. Go's encoder escapes C0 controls only: the other hidden
+// characters (DEL, C1, bidirectional overrides, zero-width) are escaped here,
+// so JSON on a terminal cannot act on it. They can only be inside strings, and
+// any parser reads the same value back.
 func writeJSON(w io.Writer, v interface{}) error {
-	enc := json.NewEncoder(w)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, Visible(strings.ToValidUTF8(buf.String(), "�")))
+	return err
 }
 
+// writeYAML writes v, with the same escapes as writeJSON. YAML has them in
+// double-quoted scalars only, so a value that needs one is quoted first.
 func writeYAML(w io.Writer, v interface{}) error {
-	enc := yaml.NewEncoder(w)
+	b, err := encodeYAML(v)
+	if err != nil {
+		return err
+	}
+	if Visible(string(b)) != string(b) {
+		var n yaml.Node
+		if err := n.Encode(v); err != nil {
+			return err
+		}
+		quoteHidden(&n)
+		if b, err = encodeYAML(&n); err != nil {
+			return err
+		}
+		b = []byte(yamlEscapes(string(b)))
+	}
+	_, err = w.Write(b)
+	return err
+}
+
+func encodeYAML(v interface{}) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	defer enc.Close()
-	return enc.Encode(v)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	err := enc.Close()
+	return buf.Bytes(), err
+}
+
+func quoteHidden(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode && Visible(n.Value) != n.Value {
+		n.Style = yaml.DoubleQuotedStyle
+	}
+	for _, c := range n.Content {
+		quoteHidden(c)
+	}
+}
+
+// yamlEscapes writes the hidden characters of a YAML document as escapes. YAML
+// has no surrogate pairs: above U+FFFF the escape is \UXXXXXXXX.
+func yamlEscapes(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\t' || !hidden(r):
+			b.WriteRune(r)
+		case r > 0xffff:
+			fmt.Fprintf(&b, "\\U%08x", r)
+		default:
+			b.WriteString(escapeRune(r))
+		}
+	}
+	return b.String()
 }
 
 // gap separates two columns.

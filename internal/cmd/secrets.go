@@ -217,7 +217,7 @@ a fingerprint, never the key.`,
 				if home, info, lerr := secrets.LocateSecret(ctx, client, handle, vaultTokens(env), attTok); lerr == nil {
 					handle = info.Handle // the newest trusted generation
 					if info.Warning != "" {
-						fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+info.Warning)
+						fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+output.Clean(info.Warning))
 					}
 					endpoints, mrenclave, attServer = home.Endpoints, home.MRENCLAVE, home.AttestationServer
 					audience = home.OIDCAudience
@@ -244,7 +244,7 @@ a fingerprint, never the key.`,
 				// wallet (where a Privasys Wallet credential lives), with the
 				// IdP page as the system-passkey fallback.
 				RequireStepUp: true, DisplayName: "secret " + args[0],
-				Out:           cmd.ErrOrStderr(), Open: secrets.OpenBrowser,
+				Out: cmd.ErrOrStderr(), Open: secrets.OpenBrowser,
 			})
 			if err != nil {
 				return err
