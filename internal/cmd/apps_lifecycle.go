@@ -1503,33 +1503,26 @@ func newVersionsPendingCmd() *cobra.Command {
 	}
 }
 
-// promoteWithStepUp promotes pendingID for (appID, vid). When the app's vault
-// key gates promote on an operation-bound step-up (its policy, read from its
-// vaults), it asks the owner for a binding v2 approval and promotes with the
-// resulting token as the bearer: the control plane forwards that bearer to the
-// vaults, which check the binding and release the key. Otherwise it promotes
-// with the ordinary owner bearer.
+// promoteWithStepUp promotes pendingID for (appID, vid), with the approvals
+// the app's vault key asks for on promote (its policy, read from its vaults):
+//
+//   - an operation-bound step-up: the owner's binding v2 approval is the
+//     bearer the control plane forwards to the vaults;
+//   - an Approvals condition naming the owner (a key owned at a provider):
+//     the owner's approval goes as a Relayed proof;
+//   - pinned security keys: their proofs, given with --approval-proof, are
+//     checked here against the build every vault holds staged, and a request
+//     is written for any missing one before the owner is asked anything.
+//
+// Proofs go to the control plane with the promote, which passes them to the
+// vaults in binding.approvals. A key that asks for none is promoted with the
+// ordinary owner bearer.
 func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, vid string, pendingID int) (map[string]interface{}, error) {
 	ctx := cmd.Context()
 	tgt, err := client.GetVaultExportTarget(ctx, appID)
 	if err != nil {
 		return nil, fmt.Errorf("resolve vault key for step-up: %w", err)
 	}
-	if !tgt.RequireStepUp {
-		return client.PromoteProfile(ctx, appID, vid, pendingID)
-	}
-	digest, policyVersion, err := pendingStepUpBinding(ctx, client, appID, vid, pendingID)
-	if err != nil {
-		return nil, err
-	}
-	bearer, err := auth.AccessToken(ctx, env.Cfg.Issuer)
-	if err != nil {
-		return nil, err
-	}
-	// Advisory context so the approver's wallet shows what they are approving —
-	// the app's friendly name and the target version/source — instead of only a
-	// hex digest. Best-effort: a lookup failure just omits that hint.
-	actx := promoteApprovalContext(ctx, client, appID, vid)
 	// Issued for the audience the key's vaults accept, which the control
 	// plane forwards it to.
 	audience, err := vaultApprovalAudience(tgt.OIDCAudience)
@@ -1540,31 +1533,112 @@ func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, 
 	// names the constellation's members, read from the vaults themselves.
 	vaultTok, _ := auth.VaultTokenFor(ctx, env.Cfg.Issuer, audience)
 	attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
-	binding, ids, _, err := secrets.KeyApproval(ctx, secrets.KeyTarget{Handle: tgt.Handle, Endpoints: tgt.Endpoints,
-		MRENCLAVE: tgt.MRENCLAVE, AttServer: tgt.AttestationServer, AttToken: attTok, Bearer: vaultTok}, vault.OpPromoteProfile)
+	target := secrets.KeyTarget{Handle: tgt.Handle, Endpoints: tgt.Endpoints,
+		MRENCLAVE: tgt.MRENCLAVE, AttServer: tgt.AttestationServer, AttToken: attTok, Bearer: vaultTok}
+	binding, ids, _, err := secrets.KeyApproval(ctx, target, vault.OpPromoteProfile)
 	if err != nil {
+		if !tgt.RequireStepUp {
+			// As before: a key the platform marks as needing no step-up,
+			// whose policy cannot be read here, is promoted plainly and
+			// its vaults decide.
+			return client.PromoteProfile(ctx, appID, vid, pendingID, nil)
+		}
 		return nil, err
 	}
 	if binding == 0 {
-		// The key's policy asks for no step-up on promote: no approval.
-		return client.PromoteProfile(ctx, appID, vid, pendingID)
+		// The key's policy asks for no approval on promote.
+		return client.PromoteProfile(ctx, appID, vid, pendingID, nil)
 	}
-	stepTok, err := secrets.RequestApprovalV2(ctx, env.Cfg.Issuer, bearer, secrets.ApprovalV2{
-		Operation: vault.BindPromote, Handle: tgt.Handle, Target: digest, PolicyVersion: uint64(policyVersion),
-		Identities: ids, Audience: audience, Context: actx,
-	}, secrets.OpenBrowser, cmd.ErrOrStderr())
-	if errors.Is(err, secrets.ErrDeclined) {
-		return nil, fmt.Errorf("%w: nothing was promoted", err)
-	}
+	plan, raw, err := secrets.ReadConsentPlan(ctx, target, vault.OpPromoteProfile)
 	if err != nil {
 		return nil, err
 	}
-	// The step-up token carries the owner sub AND the operation-bound webauthn
-	// proof, so it satisfies both the owner principal and the OidcStepUp condition
-	// in one bearer. Swap it in only for this promote call.
+	digest, policyVersion, err := pendingStepUpBinding(ctx, client, appID, vid, pendingID)
+	if err != nil {
+		return nil, err
+	}
+	// Advisory context so the approver's wallet shows what they are approving —
+	// the app's friendly name and the target version/source — instead of only a
+	// hex digest. Best-effort: a lookup failure just omits that hint.
+	actx := promoteApprovalContext(ctx, client, appID, vid)
+	a := secrets.ApprovalV2{
+		Operation: vault.BindPromote, Handle: tgt.Handle, Target: digest, PolicyVersion: uint64(policyVersion),
+		Identities: ids, Audience: audience, Context: actx, PendingID: uint32(pendingID),
+	}
+	// Pinned security keys first: their proofs must be in hand before the
+	// owner is asked anything (wire formats §15.13). Their approver computes
+	// the target from the build the vaults hold staged; so does this check.
+	pctx, err := approvalProofContext(cmd)
+	if err != nil {
+		return nil, err
+	}
+	var proofs []vault.ApprovalEntry
+	slots, err := secrets.CredentialsFor(raw, string(vault.OpPromoteProfile))
+	if err != nil {
+		return nil, err
+	}
+	if len(slots) > 0 {
+		dir := &api.VaultDirectory{Endpoints: tgt.Endpoints, MRENCLAVE: tgt.MRENCLAVE, AttestationServer: tgt.AttestationServer, OIDCAudience: tgt.OIDCAudience}
+		held, err := secrets.ReadMemberPending(ctx, dir, vaultTok, attTok, tgt.Handle, uint32(pendingID))
+		if err != nil {
+			return nil, err
+		}
+		if err := samePendingDigest(held, digest, pendingID); err != nil {
+			return nil, err
+		}
+		if proofs, err = secrets.CredentialApprovals(pctx, target, vault.OpPromoteProfile, a, cmd.ErrOrStderr()); err != nil {
+			return nil, err
+		}
+	}
 	sc := *client
-	sc.Token = stepTok
-	return sc.PromoteProfile(ctx, appID, vid, pendingID)
+	if plan.StepUp || plan.OwnerRelayed {
+		bearer, err := auth.AccessToken(ctx, env.Cfg.Issuer)
+		if err != nil {
+			return nil, err
+		}
+		oa := a
+		if !plan.StepUp {
+			oa.IssuerIndex = plan.OwnerIndex
+		}
+		owner, err := secrets.RequestApprovalV2(ctx, env.Cfg.Issuer, bearer, oa, secrets.OpenBrowser, cmd.ErrOrStderr())
+		if errors.Is(err, secrets.ErrDeclined) {
+			return nil, fmt.Errorf("%w: nothing was promoted", err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if plan.StepUp {
+			// The step-up token carries the owner sub AND the operation-bound
+			// webauthn proof, so it satisfies both the owner principal and the
+			// OidcStepUp condition in one bearer. Swap it in only for this
+			// promote call.
+			sc.Token = owner
+		} else {
+			proofs = append(proofs, secrets.OwnerRelayedEntry(owner))
+		}
+	}
+	var approvals json.RawMessage
+	if len(proofs) > 0 {
+		if approvals, err = json.Marshal(proofs); err != nil {
+			return nil, err
+		}
+	}
+	return sc.PromoteProfile(ctx, appID, vid, pendingID, approvals)
+}
+
+// samePendingDigest checks that every vault holds, as staged build pendingID,
+// the build whose digest the platform gave: what a security key approved is
+// computed from what the vaults hold.
+func samePendingDigest(held []vault.AttestationProfile, digest string, pendingID int) error {
+	if len(held) == 0 {
+		return fmt.Errorf("no vault holds staged build #%d", pendingID)
+	}
+	for _, p := range held {
+		if vault.ProfileBindingDigest(p) != digest {
+			return fmt.Errorf("the platform's digest of staged build #%d is not the one its vaults hold: nothing was promoted", pendingID)
+		}
+	}
+	return nil
 }
 
 // appFriendlyName returns the name an approver recognises (the display title,

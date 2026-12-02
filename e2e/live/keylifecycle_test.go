@@ -260,7 +260,7 @@ func TestLiveUpgradeSurvival(t *testing.T) {
 	t.Logf("upgrade GATED: pending profile #%d awaiting owner approval", pendingID)
 
 	// Owner promotes (authorizes the new measurement to read the data key).
-	if _, err := client.PromoteProfile(ctx, appID, v2, pendingID); err != nil {
+	if _, err := client.PromoteProfile(ctx, appID, v2, pendingID, nil); err != nil {
 		t.Fatalf("promote (owner approval): %v", err)
 	}
 	t.Logf("owner promoted the new measurement")

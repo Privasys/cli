@@ -51,8 +51,8 @@ func HoldersFor(policy json.RawMessage, op string) ([]HolderSlot, error) {
 			Ops        []string          `json:"ops"`
 			Principals []json.RawMessage `json:"principals"`
 			Requires   []map[string]struct {
-				From        []map[string]uint32 `json:"from"`
-				MinDistinct uint32              `json:"min_distinct"`
+				From        []vault.PrincipalRef `json:"from"`
+				MinDistinct uint32               `json:"min_distinct"`
 			} `json:"requires"`
 		} `json:"operations"`
 	}
@@ -88,15 +88,23 @@ func HoldersFor(policy json.RawMessage, op string) ([]HolderSlot, error) {
 			}
 			n := uint32(0)
 			for _, ref := range a.From {
-				slot, isManager := ref["Manager"]
-				if !isManager || n >= a.MinDistinct {
+				// The owner (a Relayed proof) and auditors approve elsewhere.
+				if ref.Manager == nil || n >= a.MinDistinct {
 					continue
 				}
+				slot := *ref.Manager
 				// A pinned security key approves through its own flow
 				// (CredentialApprovals), not through a holder's phone.
 				if int(slot) < len(p.Principals.Managers) {
 					if _, isCredential := p.Principals.Managers[slot]["Credential"]; isCredential {
 						continue
+					}
+				}
+				// A person at a provider would approve with their own relayed
+				// token, which this CLI cannot ask another person for.
+				if int(slot) < len(p.Principals.Managers) {
+					if _, isOidc := p.Principals.Managers[slot]["Oidc"]; isOidc {
+						return nil, fmt.Errorf("the rule for %s needs the approval of manager %d, a person at a provider, which this CLI cannot ask for: they approve through their own provider", op, slot)
 					}
 				}
 				id, ok := holderAt(slot)

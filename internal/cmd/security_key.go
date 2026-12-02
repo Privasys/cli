@@ -277,6 +277,10 @@ func bindingOpRule(op vault.BindingOp) (vault.Operation, bool) {
 		return vault.OpExportKey, true
 	case vault.BindUpdatePolicyFrom:
 		return vault.OpUpdatePolicy, true
+	case vault.BindPromote:
+		return vault.OpPromoteProfile, true
+	case vault.BindDeleteAfter:
+		return vault.OpDeleteKey, true
 	}
 	return "", false
 }
@@ -455,37 +459,10 @@ func approveRequest(cmd *cobra.Command, env *Env, req secrets.ApprovalRequest, o
 		return fmt.Errorf("the key's rules do not ask this security key to approve %s", req.Op)
 	}
 
-	// The target, computed here.
-	target := ""
-	var change string
-	switch req.Op {
-	case vault.BindDelete:
-		change = "DELETE the key. Its material is destroyed on every vault; this cannot be undone."
-	case vault.BindExport:
-		change = "EXPORT the key: its material is given to the requester."
-	case vault.BindUpdatePolicyFrom:
-		if len(req.NewPolicy) == 0 {
-			return errors.New("the request names no new policy")
-		}
-		newPD, err := vault.PolicyDigestJSON(req.NewPolicy)
-		if err != nil {
-			return fmt.Errorf("the new policy: %w", err)
-		}
-		// The vaults take only a policy in their stored form: check it is,
-		// so what is shown here is exactly what they will hold.
-		storedPD, err := secrets.VaultCanonicaliser(dir, tok, attTok)(ctx, req.NewPolicy)
-		if err != nil && !vault.IsUnsupported(err) {
-			return fmt.Errorf("the vaults' stored form of the new policy: %w", err)
-		}
-		if err == nil {
-			if spd, perr := vault.PolicyDigestJSON(storedPD); perr != nil || spd != newPD {
-				return errors.New("the new policy is not in the vaults' stored form: the vaults would refuse it")
-			}
-		}
-		if target, err = vault.UpdatePolicyFromTarget(cur.PD, newPD); err != nil {
-			return err
-		}
-		change = "CHANGE the key's rules (" + strings.Join(changedFields(cur.Raw, req.NewPolicy), ", ") + "). The new rules:\n" + indentJSON(req.NewPolicy)
+	// The target, computed here from what the vaults hold.
+	target, change, err := credentialApprovalTarget(req, cur, vaultReader{ctx: ctx, dir: dir, tok: tok, attTok: attTok, handle: req.Handle})
+	if err != nil {
+		return err
 	}
 	text, err := secrets.CredentialText(members, req.Op, req.Handle, target, uint64(cur.Version), req.CredentialID, req.Nonce, req.Exp)
 	if err != nil {

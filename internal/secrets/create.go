@@ -169,21 +169,38 @@ func DestroyKeyInVault(ctx context.Context, p VaultOpParams) (deletedOn []string
 	// A rule that also requires a pinned security key: its proof must be in
 	// hand before the owner is asked anything (wire formats §15.13).
 	var keyApprovals []vault.ApprovalEntry
+	var plan ConsentPlan
 	if binding == 2 {
 		target := KeyTarget{Handle: p.Handle, Endpoints: p.Endpoints, MRENCLAVE: p.MRENCLAVE,
 			AttServer: p.AttServer, AttToken: p.AttToken, Bearer: p.OwnerToken}
+		if plan, _, err = ReadConsentPlan(ctx, target, vault.OpDeleteKey); err != nil {
+			return nil, err
+		}
 		base := ApprovalV2{Operation: vault.BindDelete, Handle: p.Handle, PolicyVersion: uint64(policyVersion), Identities: ids}
 		if keyApprovals, err = CredentialApprovals(ctx, target, vault.OpDeleteKey, base, os.Stderr); err != nil {
 			return nil, err
 		}
 	}
-	if binding == 2 {
+	// The owner's approval: the bearer of a step-up rule, or a Relayed proof
+	// for an Approvals rule that names the owner (a key owned at a provider,
+	// wire formats §15.12). A rule naming neither asks the owner for nothing
+	// but the call, made with the owner's ordinary bearer.
+	if plan.StepUp || plan.OwnerRelayed {
 		if p.ApproveV2 == nil {
 			return nil, fmt.Errorf("deleting %q needs the owner's approval in the Privasys Wallet", p.Handle)
 		}
-		if tok, err = p.ApproveV2(ctx, ApprovalV2{Operation: vault.BindDelete, Handle: p.Handle,
-			PolicyVersion: uint64(policyVersion), Identities: ids}); err != nil {
+		a := ApprovalV2{Operation: vault.BindDelete, Handle: p.Handle, PolicyVersion: uint64(policyVersion), Identities: ids}
+		if !plan.StepUp {
+			a.IssuerIndex = plan.OwnerIndex
+		}
+		owner, err := p.ApproveV2(ctx, a)
+		if err != nil {
 			return nil, err
+		}
+		if plan.StepUp {
+			tok = owner
+		} else {
+			keyApprovals = append(keyApprovals, OwnerRelayedEntry(owner))
 		}
 	}
 	// A rule that also requires a pinned wallet holder: its phone's proof

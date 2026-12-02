@@ -5,14 +5,13 @@ package cmd
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"path"
-	"sort"
 	"strings"
 
+	"github.com/Privasys/enclave-vaults-client/go/vault"
 	"github.com/spf13/cobra"
 
 	"github.com/Privasys/cli/internal/api"
@@ -379,7 +378,7 @@ func prepareAppKeys(ctx context.Context, client *api.Client, issuer, appID, depl
 			Apply: func(ctx context.Context, token string) (string, error) {
 				sc := *client
 				sc.Token = token
-				res, err := sc.PromoteProfile(ctx, appID, versionID, int(pendingID))
+				res, err := sc.PromoteProfile(ctx, appID, versionID, int(pendingID), nil)
 				if err != nil {
 					return "", err
 				}
@@ -542,30 +541,20 @@ func pendingDigest(vaults interface{}, pendingKey string, pendingID uint32) (str
 	return digest, nil
 }
 
-// profileBindingDigest must stay byte-identical to the vault's: each
-// measurement and required OID as a kind:value line, values lowercased (the OID
-// key is not), the lines sorted and newline-joined, then SHA-256 in hex.
+// profileBindingDigest is the vault's promote target of a staged profile as the
+// control plane lists it: vault.ProfileBindingDigest, which also writes the
+// platform lines of pinned hardware (wire formats §14.4). A profile that does
+// not read as one gives "", which no vault's digest equals.
 func profileBindingDigest(profile map[string]interface{}) string {
-	var parts []string
-	measurements, _ := profile["measurements"].([]interface{})
-	for _, m := range measurements {
-		mm, _ := m.(map[string]interface{})
-		if tdx, ok := mm["Tdx"].(map[string]interface{}); ok {
-			parts = append(parts, "mrtd:"+strings.ToLower(output.Str(tdx, "mrtd")),
-				"rtmr1:"+strings.ToLower(output.Str(tdx, "rtmr1")),
-				"rtmr2:"+strings.ToLower(output.Str(tdx, "rtmr2")))
-		} else if me := output.Str(mm, "Mrenclave"); me != "" {
-			parts = append(parts, "mrenclave:"+strings.ToLower(me))
-		}
+	b, err := json.Marshal(profile)
+	if err != nil {
+		return ""
 	}
-	oids, _ := profile["required_oids"].([]interface{})
-	for _, o := range oids {
-		om, _ := o.(map[string]interface{})
-		parts = append(parts, "oid:"+output.Str(om, "oid")+"="+strings.ToLower(output.Str(om, "value")))
+	var p vault.AttestationProfile
+	if err := json.Unmarshal(b, &p); err != nil {
+		return ""
 	}
-	sort.Strings(parts)
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
-	return hex.EncodeToString(sum[:])
+	return vault.ProfileBindingDigest(p)
 }
 
 func countSuccesses(vaults interface{}, okKey string) int {

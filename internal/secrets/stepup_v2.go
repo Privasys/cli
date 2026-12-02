@@ -60,8 +60,12 @@ type ApprovalV2 struct {
 	// is DeleteAfterTarget(SuccessorHandle, "-") and it lives at most
 	// successorDeleteMaxTTL.
 	SuccessorHandle string
-	Audience   string // "" = privasys.id's default
-	Context    approvalContext
+	// PendingID is a promote's staged profile at the vaults, carried only in
+	// a pinned security key's approval request (wire formats §15.13); it is
+	// not part of the binding, whose target is the profile's digest.
+	PendingID uint32
+	Audience  string // "" = privasys.id's default
+	Context   approvalContext
 	// HolderID and HolderHead make this a pinned holder's approval (wire
 	// formats §13): the approver is the holder, at the record head every
 	// vault of the operation knows, and the owner's phone signs the binding

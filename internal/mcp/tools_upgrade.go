@@ -177,7 +177,7 @@ func runUpgrade(ctx context.Context, d Deps, args map[string]interface{}, appID,
 	if stepUp {
 		return nil, fmt.Errorf("this app's key requires a fresh WebAuthn approval that only the owner can give: ask them to run `privasys apps upgrade %s` (it opens the approval page for their passkey or wallet). An agent cannot complete that ceremony", appID)
 	}
-	promoted, err := d.Client.PromoteProfile(ctx, appID, vid, argInt(args, "pending_id"))
+	promoted, err := d.Client.PromoteProfile(ctx, appID, vid, argInt(args, "pending_id"), nil)
 	if err != nil {
 		return nil, err
 	}

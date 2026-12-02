@@ -401,9 +401,15 @@ func (c *Client) ListPending(ctx context.Context, id, versionID string) (map[str
 
 // PromoteProfile promotes (approves) a staged profile, authorizing the new
 // measurement so the vault releases the data key to it. Owner-only.
-func (c *Client) PromoteProfile(ctx context.Context, id, versionID string, pendingID int) (map[string]interface{}, error) {
+func (c *Client) PromoteProfile(ctx context.Context, id, versionID string, pendingID int, approvals json.RawMessage) (map[string]interface{}, error) {
 	var out map[string]interface{}
 	body := map[string]interface{}{"pending_id": pendingID}
+	// Pinned approvers' proofs (wire formats §13.3, §15.4), only when the
+	// key's rule asks for some: the control plane passes them to the vaults
+	// in binding.approvals.
+	if len(approvals) != 0 {
+		body["approvals"] = approvals
+	}
 	if err := c.do(ctx, http.MethodPost,
 		"/api/v1/apps/"+id+"/versions/"+versionID+"/promote",
 		body, &out); err != nil {

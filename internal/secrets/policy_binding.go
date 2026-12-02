@@ -12,7 +12,8 @@ import (
 )
 
 // BindingVersion is the approval binding a key's policy asks for op: 2 when a
-// rule covering op asks for a step-up, 0 when none does. Every vault reads a
+// rule covering op asks for a step-up or an Approvals condition, 0 when none
+// does. Whether the owner's approval is the bearer or a proof is PlanConsent's. Every vault reads a
 // step-up as binding v2, whatever binding its rule names; a rule naming a
 // binding this CLI does not know is refused rather than guessed.
 func BindingVersion(p vault.KeyPolicy, op vault.Operation) (int, error) {
@@ -29,6 +30,11 @@ func BindingVersion(p vault.KeyPolicy, op vault.Operation) (int, error) {
 			continue
 		}
 		for _, c := range rule.Requires {
+			// An Approvals condition is verified over the binding v2 text
+			// (wire formats §13.2), with or without a step-up beside it.
+			if c.Approvals != nil {
+				version = 2
+			}
 			if c.OidcStepUp == nil {
 				continue
 			}

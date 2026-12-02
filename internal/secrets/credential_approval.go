@@ -50,15 +50,21 @@ type ApprovalRequest struct {
 	AttestationServer string   `json:"attestation_server"`
 	// Audience is the aud of the sign-in token the approver's CLI reads the
 	// key's policy with; empty means the CLI's current platform.
-	Audience     string          `json:"audience,omitempty"`
-	Handle       string          `json:"handle"`
-	Op           vault.BindingOp `json:"op"`
-	NewPolicy    json.RawMessage `json:"new_policy,omitempty"`
-	CredentialID string          `json:"credential_id"`
-	Slot         uint32          `json:"slot"`
-	Label        string          `json:"label,omitempty"`
-	Nonce        string          `json:"nonce"`
-	Exp          int64           `json:"exp"`
+	Audience  string          `json:"audience,omitempty"`
+	Handle    string          `json:"handle"`
+	Op        vault.BindingOp `json:"op"`
+	NewPolicy json.RawMessage `json:"new_policy,omitempty"`
+	// PendingID is a promote's staged profile, as the vaults number it: the
+	// approver reads the profile from every vault and computes the target.
+	PendingID *uint32 `json:"pending_id,omitempty"`
+	// SuccessorHandle is a delete_after's successor: the approver checks it
+	// on the vaults and computes the target from it.
+	SuccessorHandle string `json:"successor_handle,omitempty"`
+	CredentialID    string `json:"credential_id"`
+	Slot            uint32 `json:"slot"`
+	Label           string `json:"label,omitempty"`
+	Nonce           string `json:"nonce"`
+	Exp             int64  `json:"exp"`
 }
 
 // CredentialSlot is a manager slot holding a pinned security key whose
@@ -79,7 +85,7 @@ func CredentialsFor(policy json.RawMessage, op string) ([]CredentialSlot, error)
 			Ops        []string          `json:"ops"`
 			Principals []json.RawMessage `json:"principals"`
 			Requires   []map[string]struct {
-				From []map[string]uint32 `json:"from"`
+				From []vault.PrincipalRef `json:"from"`
 			} `json:"requires"`
 		} `json:"operations"`
 	}
@@ -98,8 +104,11 @@ func CredentialsFor(policy json.RawMessage, op string) ([]CredentialSlot, error)
 				continue
 			}
 			for _, ref := range a.From {
-				slot, isManager := ref["Manager"]
-				if !isManager || seen[slot] || int(slot) >= len(p.Principals.Managers) {
+				if ref.Manager == nil {
+					continue
+				}
+				slot := *ref.Manager
+				if seen[slot] || int(slot) >= len(p.Principals.Managers) {
 					continue
 				}
 				raw, ok := p.Principals.Managers[slot]["Credential"]
@@ -243,6 +252,17 @@ func newApprovalRequest(t KeyTarget, base ApprovalV2, s CredentialSlot, now time
 	case vault.BindDelete, vault.BindExport:
 	case vault.BindUpdatePolicyFrom:
 		r.NewPolicy = base.NewPolicy
+	case vault.BindPromote:
+		if base.PendingID == 0 {
+			return ApprovalRequest{}, errors.New("a promote approved with a security key needs the staged profile's id")
+		}
+		id := base.PendingID
+		r.PendingID = &id
+	case vault.BindDeleteAfter:
+		if base.SuccessorHandle == "" {
+			return ApprovalRequest{}, errors.New("a delete_after approved with a security key needs its successor")
+		}
+		r.SuccessorHandle = base.SuccessorHandle
 	default:
 		return ApprovalRequest{}, fmt.Errorf("a security key's approval of %s is not supported by this CLI yet", base.Operation)
 	}

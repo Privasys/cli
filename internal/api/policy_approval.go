@@ -101,12 +101,19 @@ func DeleteApprovalFrom(res map[string]interface{}) (*DeleteApproval, bool) {
 }
 
 // DeleteOldKey deletes an app's previous key under the owner's delete_after
-// approval; the client's token must be that approval.
-func (c *Client) DeleteOldKey(ctx context.Context, id string, da *DeleteApproval) (map[string]interface{}, error) {
+// approval; the client's token must be that approval. approvals are the pinned
+// approvers' proofs the old key's rule also requires (wire formats §13.3,
+// §15.4), as a JSON array, sent only when there are some: the control plane passes them to the
+// vaults in binding.approvals.
+func (c *Client) DeleteOldKey(ctx context.Context, id string, da *DeleteApproval, approvals json.RawMessage) (map[string]interface{}, error) {
 	var out map[string]interface{}
-	if err := c.do(ctx, http.MethodPost, "/api/v1/apps/"+id+"/key/delete-old", map[string]string{
+	body := map[string]any{
 		"constellation_id": da.ConstellationID, "handle": da.Handle, "successor_handle": da.SuccessorHandle,
-	}, &out); err != nil {
+	}
+	if len(approvals) > 0 {
+		body["approvals"] = approvals
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/v1/apps/"+id+"/key/delete-old", body, &out); err != nil {
 		return nil, err
 	}
 	return out, nil

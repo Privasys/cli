@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -123,6 +124,24 @@ func approveAndDeleteOldKey(cmd *cobra.Command, env *Env, client *api.Client, ap
 	if err != nil {
 		return fmt.Errorf("refusing the delete: %w", err)
 	}
+	// A rule that also requires a pinned security key: its proof must be in
+	// hand before the owner is asked anything (wire formats §15.13). The
+	// successor exists by now, so the key's holder can approve this exact
+	// delete; the command that finishes it is printed for the proposer.
+	pctx, err := approvalProofContext(cmd)
+	if err != nil {
+		return err
+	}
+	target := secrets.KeyTarget{Handle: da.Handle, Endpoints: d.Endpoints, MRENCLAVE: d.MRENCLAVE,
+		AttServer: d.AttestationServer, AttToken: attTok, Bearer: vaultTok}
+	keyApprovals, err := secrets.CredentialApprovals(pctx, target, vault.OpDeleteKey, approval, cmd.ErrOrStderr())
+	if errors.Is(err, secrets.ErrCredentialApprovalNeeded) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Once approved, finish with:\n  privasys apps key delete-old %s --old %s --successor %s --constellation %s --approval-proof <proof-file>\n",
+			appID, da.Handle, da.SuccessorHandle, da.ConstellationID)
+	}
+	if err != nil {
+		return err
+	}
 	bearer, err := auth.AccessToken(ctx, env.Cfg.Issuer)
 	if err != nil {
 		return err
@@ -136,10 +155,89 @@ func approveAndDeleteOldKey(cmd *cobra.Command, env *Env, client *api.Client, ap
 	}
 	sc := *client
 	sc.Token = tok
-	out, err := sc.DeleteOldKey(ctx, appID, da)
+	var approvals json.RawMessage
+	if len(keyApprovals) > 0 {
+		if approvals, err = json.Marshal(keyApprovals); err != nil {
+			return err
+		}
+	}
+	out, err := sc.DeleteOldKey(ctx, appID, da, approvals)
 	if err != nil {
 		return err
 	}
 	res["old_key_delete"] = out
 	return nil
+}
+
+// newAppsKeyDeleteOldCmd finishes a rotation or migration whose old key the
+// command could not delete at once: in particular one whose rule also needs a
+// pinned security key's approval, which can only be given once the successor
+// exists (wire formats §15.13).
+func newAppsKeyDeleteOldCmd() *cobra.Command {
+	var oldHandle, successor, constellation string
+	cmd := &cobra.Command{
+		Use:   "delete-old <app> --old <handle> --successor <handle> --constellation <id>",
+		Short: "Delete an app's previous key now that its successor replaces it",
+		Long: `Finishes a key rotation or a constellation migration that left the previous
+key in place. Every value the approval binds is read again from the old key's
+vaults: their identities and the key's policy version. The owner approves the
+delete in the Privasys Wallet, as after a rotation.
+
+When the old key's rules also need a pinned security key, the first run writes
+an approval request and stops; the key's holder runs 'privasys vault approve'
+on it, and this command is run again with --approval-proof.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if oldHandle == "" || successor == "" || constellation == "" {
+				return errors.New("--old, --successor and --constellation are required")
+			}
+			env, err := loadEnv(cmd)
+			if err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			client, err := apiClient(cmd, env)
+			if err != nil {
+				return err
+			}
+			appID, err := resolveAppID(ctx, client, args[0])
+			if err != nil {
+				return err
+			}
+			d, err := client.VaultDirectoryAt(ctx, constellation)
+			if err != nil {
+				return fmt.Errorf("the old key's vaults: %w", err)
+			}
+			audience, err := vaultApprovalAudience(d.OIDCAudience)
+			if err != nil {
+				return err
+			}
+			vaultTok, err := auth.VaultTokenFor(ctx, env.Cfg.Issuer, audience)
+			if err != nil {
+				return err
+			}
+			attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
+			_, ids, version, err := secrets.KeyApproval(ctx, secrets.KeyTarget{Handle: oldHandle, Endpoints: d.Endpoints,
+				MRENCLAVE: d.MRENCLAVE, AttServer: d.AttestationServer, AttToken: attTok, Bearer: vaultTok}, vault.OpDeleteKey)
+			if err != nil {
+				return err
+			}
+			da := &api.DeleteApproval{Operation: string(vault.BindDeleteAfter), Handle: oldHandle, SuccessorHandle: successor,
+				PolicyVersion: uint64(version), ConstellationID: constellation, Audience: audience, BindingVersion: 2,
+				Members: secrets.MemberIDs(ids)}
+			res := map[string]interface{}{"old_handle": oldHandle, "new_handle": successor}
+			if err := approveAndDeleteOldKey(cmd, env, client, appID, res, da); err != nil {
+				return err
+			}
+			res["old_key_deleted"] = true
+			return output.Emit(env.Format, res, func() output.Table {
+				return kvTable(res, []string{"old_handle", "new_handle", "old_key_deleted"})
+			})
+		},
+	}
+	cmd.Flags().StringVar(&oldHandle, "old", "", "the previous key's handle")
+	cmd.Flags().StringVar(&successor, "successor", "", "the key that replaced it")
+	cmd.Flags().StringVar(&constellation, "constellation", "", "the constellation id that holds the previous key")
+	addApprovalProofFlag(cmd, false)
+	return cmd
 }

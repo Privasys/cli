@@ -1224,7 +1224,7 @@ func (s *Server) registerTools() {
 				if stepUpRequired(ctx, d, id) {
 					return nil, fmt.Errorf("this app's key requires a fresh WebAuthn approval that only the owner can give: ask them to run `privasys apps upgrade %s` (it opens the approval page for their passkey or wallet). An agent cannot complete that ceremony", id)
 				}
-				return d.Client.PromoteProfile(ctx, id, vid, argInt(args, "pending_id"))
+				return d.Client.PromoteProfile(ctx, id, vid, argInt(args, "pending_id"), nil)
 			},
 		},
 		{

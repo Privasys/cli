@@ -397,12 +397,31 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	if err != nil {
 		return secrets.DirectApproval{}, err
 	}
-	tok, err := secrets.RequestApprovalV2(ctx, env.Cfg.Issuer, bearer, a, secrets.OpenBrowser, cmd.ErrOrStderr())
-	if errors.Is(err, secrets.ErrDeclined) {
-		return secrets.DirectApproval{}, fmt.Errorf("%w: the policy was not changed", err)
-	}
+	// The owner's approval: the bearer of a step-up rule, or a Relayed proof
+	// for an Approvals rule naming the owner (a key owned at a provider, wire
+	// formats §15.12); a rule naming neither takes the owner's plain bearer.
+	consent, err := secrets.PlanConsent(plan.Current, vault.OpUpdatePolicy)
 	if err != nil {
 		return secrets.DirectApproval{}, err
+	}
+	tok := vaultTok
+	if consent.StepUp || consent.OwnerRelayed {
+		oa := a
+		if !consent.StepUp {
+			oa.IssuerIndex = consent.OwnerIndex
+		}
+		owner, err := secrets.RequestApprovalV2(ctx, env.Cfg.Issuer, bearer, oa, secrets.OpenBrowser, cmd.ErrOrStderr())
+		if errors.Is(err, secrets.ErrDeclined) {
+			return secrets.DirectApproval{}, fmt.Errorf("%w: the policy was not changed", err)
+		}
+		if err != nil {
+			return secrets.DirectApproval{}, err
+		}
+		if consent.StepUp {
+			tok = owner
+		} else {
+			keyApprovals = append(keyApprovals, secrets.OwnerRelayedEntry(owner))
+		}
 	}
 	// A rule that also requires a pinned wallet holder: its phone's proof
 	// goes with the change (wire formats §13.3).
