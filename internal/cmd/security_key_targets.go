@@ -103,6 +103,9 @@ func credentialApprovalTarget(req secrets.ApprovalRequest, cur secrets.MemberPol
 		target = vault.ProfileBindingDigest(held[0])
 		change = fmt.Sprintf("PROMOTE staged build #%d: the key is then released to it.\n  New build:   %s\n%s",
 			*req.PendingID, describeProfile(held[0]), currentBuilds(cur.Raw))
+		if w := trustChange(cur.Raw, held[0]); w != "" {
+			change += "\n" + w
+		}
 		return target, change, nil
 	case vault.BindDeleteAfter:
 		if req.SuccessorHandle == "" || req.SuccessorHandle == req.Handle {
@@ -176,12 +179,39 @@ func describeProfile(p vault.AttestationProfile) string {
 	for _, o := range p.RequiredOIDs {
 		name := o.OID
 		switch o.OID {
+		case "1.3.6.1.4.1.65230.4.2":
+			name = "container image digest"
+		case "1.3.6.1.4.1.65230.4.1":
+			name = "container workload id"
 		case "1.3.6.1.4.1.65230.3.2":
-			name = "code digest"
+			name = "WebAssembly code digest"
 		case "1.3.6.1.4.1.65230.3.6":
-			name = "app id"
+			name = "WebAssembly app id"
 		}
 		s += "; " + name + " " + o.Value
+	}
+	// The servers vouch for the quote, so they decide what the key is
+	// released to as much as the measurements do: always show them.
+	var servers []string
+	for _, a := range p.AttestationServers {
+		v := a.URL
+		if a.PinnedSPKISHA256Hex != "" {
+			v += " (pinned " + a.PinnedSPKISHA256Hex + ")"
+		}
+		servers = append(servers, v)
+	}
+	if len(servers) == 0 {
+		s += "; no attestation server"
+	} else {
+		s += "; attested by " + strings.Join(servers, ", ")
+	}
+	switch {
+	case p.AcceptableTCBStatuses == nil:
+		s += "; no TCB status check"
+	case len(p.AcceptableTCBStatuses) == 0:
+		s += "; TCB up to date only"
+	default:
+		s += "; TCB up to date or " + strings.Join(p.AcceptableTCBStatuses, ", ")
 	}
 	if len(p.AllowedPlatformIDs) == 0 {
 		s += "; on any machine"
@@ -210,4 +240,33 @@ func currentBuilds(policy json.RawMessage) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// trustChange warns when a staged build names attestation servers or TCB
+// statuses that no build the key is released to today names: a promote of it
+// changes who vouches for the quote, not only which code runs.
+func trustChange(policy json.RawMessage, staged vault.AttestationProfile) string {
+	var p struct {
+		Principals struct {
+			Tees []struct {
+				Tee *vault.AttestationProfile `json:"Tee"`
+			} `json:"tees"`
+		} `json:"principals"`
+	}
+	if json.Unmarshal(policy, &p) != nil || len(p.Principals.Tees) == 0 {
+		return ""
+	}
+	sv, _ := json.Marshal(staged.AttestationServers)
+	tcb, _ := json.Marshal(staged.AcceptableTCBStatuses)
+	for _, t := range p.Principals.Tees {
+		if t.Tee == nil {
+			continue
+		}
+		s, _ := json.Marshal(t.Tee.AttestationServers)
+		c, _ := json.Marshal(t.Tee.AcceptableTCBStatuses)
+		if string(s) == string(sv) && string(c) == string(tcb) {
+			return ""
+		}
+	}
+	return "  WARNING:     this build is checked by other attestation servers or TCB rules than any build the key reaches today. Approve only if you meant to change who vouches for the key's enclaves."
 }

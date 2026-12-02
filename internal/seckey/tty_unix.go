@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -37,6 +39,24 @@ func askPINOnTerminal(retries int) (string, error) {
 		return "", fmt.Errorf("read the PIN: %w", err)
 	}
 	defer unix.IoctlSetTermios(fd, ioctlSetTermios, old)
+	// Ctrl-C or a termination signal at the prompt must not leave the
+	// terminal without echo: restore it, then exit as the signal would.
+	sigs := make(chan os.Signal, 1)
+	done := make(chan struct{})
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer func() {
+		signal.Stop(sigs)
+		close(done)
+	}()
+	go func() {
+		select {
+		case <-sigs:
+			unix.IoctlSetTermios(fd, ioctlSetTermios, old)
+			fmt.Fprintln(tty)
+			os.Exit(130)
+		case <-done:
+		}
+	}()
 	if retries > 0 && retries <= 3 {
 		fmt.Fprintf(tty, "%d PIN attempts left before the key locks.\n", retries)
 	}
