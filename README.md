@@ -44,7 +44,7 @@ privasys completion bash|zsh|fish|powershell
 privasys auth login                 # scan the QR with your Privasys Wallet
 privasys apps list
 privasys apps describe <app-id>
-privasys attest <app-id> --verify
+privasys apps attest <app>
 ```
 
 ## Authentication
@@ -162,16 +162,18 @@ privasys apps list --format json | jq '.[].name'
 
 ## Attestation
 
-`privasys attest <app-id>` is **always client-side**: the CLI connects to the app's enclave over RA-TLS (through the gateway's L4 splice), **challenges it with a fresh nonce**, and verifies the quote against the attestation server. You trust the enclave's hardware attestation, not the control plane — there is no server-side proxy path. (`--host` skips even the hostname lookup, so nothing touches the control plane.)
+`privasys apps attest <app>` (also `privasys attest <app>`, the same command) is **always client-side**: the CLI connects to the app's enclave over RA-TLS (through the gateway's L4 splice), **challenges it with a fresh nonce**, and verifies the quote against the attestation server. You trust the enclave's hardware attestation, not the control plane — there is no server-side proxy path. It then checks that the enclave is this app, as `apps call` does: the host's recorded measurement, the app id and the running version's code hash. (`--host` asks the control plane nothing, so only the quote and what you pin yourself are checked, not which app answers.)
 
 ```sh
-privasys attest <app-id>                                  # challenge + verify
-privasys attest <app-id> --host <app>.apps.privasys.org   # no control-plane lookup at all
-privasys attest <app-id> --mrtd <hex>                     # pin an expected measurement
-privasys attest <app-id> --extensions                     # print the certificate's OID extensions
-privasys attest <app-id> --out ./att                      # dump certificate.pem, quote.bin, attestation.json
-privasys attest <app-id> --format json                    # full result as JSON
+privasys apps attest <app>                                  # challenge, verify, show the measurement
+privasys apps attest <app> --mr <mr>                        # require a measurement (copy the "mr" row)
+privasys apps attest <app> --host <app>.apps.privasys.org   # no control-plane lookup at all
+privasys apps attest <app> --extensions                     # print the certificate's OID extensions
+privasys apps attest <app> --out ./att                      # dump certificate.pem, quote.bin, attestation.json
+privasys apps attest <app> --format json                    # full result as JSON
 ```
+
+`--mr` takes the whole measurement as one value, for any enclave type: `sgx:<mrenclave>`, `tdx:<mrtd>:<rtmr1>:<rtmr2>` or `snp:<measurement>`. An enclave of another type does not match. It replaces `--mrenclave` and `--mrtd`.
 
 `--out <dir>` writes:
 

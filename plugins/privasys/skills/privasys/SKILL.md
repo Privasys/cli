@@ -35,7 +35,7 @@ The signing key never leaves the wallet; you never see it. Never ask the user to
 1. `apps_create` — register an app (container image or a GitHub commit; builds are reproducible). For apps that store user data, request encrypted storage (`storage: true`).
 2. `apps_store_listing` — set a **description** and **category**. These are required before an app can be deployed, so do this right after creating it.
 3. `apps_deploy` (watch to completion) — roll out a version to an enclave.
-4. `attest` — challenge the enclave with a fresh nonce and verify its TEE quote. **Do this before trusting the endpoint.**
+4. `attest` — challenge the enclave with a fresh nonce and verify its TEE quote, and that it is this app (`app_checked`). `measurement.mr` is what it booted; pass a known value back as `mr` to require it. **Do this before trusting the endpoint.**
 5. `apps_call` — invoke an app API directly over RA-TLS (the control plane is not in the data path; responses stream). Every call verifies the quote with the attestation server and pins the running deployment (enclave measurements, app id, image digest or WASM module hash) before sending anything. If it refuses ("refusing to send", "cannot be pinned"), the endpoint is not the attested app: report it, and do not retry by another route or host.
 
 Before deploying, `apps_locations` and `apps_sizes` list the valid `location` and

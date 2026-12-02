@@ -27,9 +27,17 @@ genuine confidential hardware.
 
 To stop an attacker replaying an old quote, the client can send a fresh **nonce**;
 the enclave folds it into `report_data` (`SHA-512(SHA-256(pubkey) || nonce)`) and
-re-issues the certificate for that connection. The `privasys attest` command and
+re-issues the certificate for that connection. The `privasys apps attest` command and
 `attest` MCP tool do exactly this: a fresh-nonce challenge plus a quote check
-against the attestation server.
+against the attestation server. They then check that the enclave is the app you
+named: its host's recorded measurement, the app id and the running version's code
+hash. With a host instead of an app, that last check is skipped
+(`app_checked: false`).
+
+The measurement is one value, `mr`: `sgx:<mrenclave>`, `tdx:<mrtd>:<rtmr1>:<rtmr2>`
+or `snp:<measurement>`. On TDX the three registers only mean something together:
+RTMR2 covers the OS image, but it is the firmware (MRTD) and the boot loader
+(RTMR1) that filled it in.
 
 ## The OID extensions
 

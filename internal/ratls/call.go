@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	rc "enclave-os-mini/clients/go/ratls"
 )
 
 // CallParams configures a direct app call.
@@ -56,28 +54,14 @@ func Call(ctx context.Context, p CallParams, out io.Writer) (int, error) {
 	if err := p.Pin.valid(); err != nil {
 		return 0, Refused("the app cannot be pinned, so nothing was sent: %w", err)
 	}
-	opts := &rc.Options{ServerName: p.ServerName, Timeout: 60 * time.Second,
-		Attestation: rc.AttestationDeterministic, Trust: rc.TrustFleet}
-	if len(p.Challenge) > 0 {
-		opts.Attestation = rc.AttestationChallenge
-		if len(p.Challenge) == rc.ContextLen {
-			// A 32-byte challenge becomes the context itself, so the evidence
-			// commits to the value the caller chose.
-			opts.Context = p.Challenge
-		}
-	}
-	client, err := rc.Connect(p.Host, 443, opts)
-	if err != nil {
-		return 0, fmt.Errorf("RA-TLS connect to %s: %w", p.Host, err)
-	}
-	defer client.Close()
-
 	// Verify the enclave BEFORE sending any application data (RA-TLS v2: the
 	// evidence was obtained after the handshake; this checks it).
-	policy := p.Pin.policy(p.AttServerURL, p.AttServerTok)
-	if _, verr := client.VerifyCertificate(policy); verr != nil {
-		return 0, Refused("enclave attestation failed — refusing to send data: %w", verr)
+	client, err := connectVerified(endpoint{host: p.Host, serverName: p.ServerName, challenge: p.Challenge, timeout: 60 * time.Second},
+		p.Pin.policy(p.AttServerURL, p.AttServerTok))
+	if err != nil {
+		return 0, err
 	}
+	defer client.Close()
 
 	if p.AppType == "container" {
 		path := p.Path

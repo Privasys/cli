@@ -18,11 +18,9 @@ import (
 // app (4.1, the app id) at the version the platform says runs (4.2, its code
 // hash). The fleet chain and the remote quote verification come on top.
 type AppPin struct {
-	TEE                rc.TeeType
-	MRTD, RTMR1, RTMR2 []byte // TDX
-	MRENCLAVE          []byte // SGX
-	AppID              []byte // 16 raw bytes (OID 4.1)
-	CodeHash           []byte // 32 raw bytes (OID 4.2)
+	Measurement        // the host's recorded measurement
+	AppID       []byte // 16 raw bytes (OID 4.1)
+	CodeHash    []byte // 32 raw bytes (OID 4.2)
 }
 
 // PinFor builds the pin from what the control plane reports, all of it
@@ -43,24 +41,8 @@ func PinFor(app, deployment, version map[string]interface{}) (*AppPin, error) {
 		return nil, fmt.Errorf("the app id: %w", err)
 	}
 	p := &AppPin{AppID: appID}
-	switch {
-	case str(deployment, "enclave_mrtd") != "":
-		p.TEE = rc.TeeTypeTDX
-		for _, f := range []struct {
-			field string
-			dst   *[]byte
-		}{{"enclave_mrtd", &p.MRTD}, {"enclave_rtmr1", &p.RTMR1}, {"enclave_rtmr2", &p.RTMR2}} {
-			if *f.dst, err = hexLen(str(deployment, f.field), tdxRegisterLen); err != nil {
-				return nil, fmt.Errorf("the platform's %s: %w", f.field, err)
-			}
-		}
-	case str(deployment, "enclave_mrenclave") != "":
-		p.TEE = rc.TeeTypeSGX
-		if p.MRENCLAVE, err = hexLen(str(deployment, "enclave_mrenclave"), 32); err != nil {
-			return nil, fmt.Errorf("the platform's enclave_mrenclave: %w", err)
-		}
-	default:
-		return nil, errors.New("the platform gave no recorded measurement for the app's host (this platform version cannot pin it yet)")
+	if p.Measurement, err = RecordedMeasurement(deployment); err != nil {
+		return nil, err
 	}
 	if p.CodeHash, err = codeHash(app, version); err != nil {
 		return nil, err
@@ -116,23 +98,11 @@ func codeHash(app, version map[string]interface{}) ([]byte, error) {
 // policy is the verification policy for the pin, with the remote quote
 // verification of attServerURL.
 func (p *AppPin) policy(attServerURL, attServerTok string) *rc.VerificationPolicy {
-	pol := &rc.VerificationPolicy{
-		TEE:               p.TEE,
-		QuoteVerification: &rc.QuoteVerificationConfig{Endpoint: attServerURL, Token: attServerTok},
-		// Matched by exact OID: an app-installed value under another arc
-		// (Mini stamps those under 5.2.{n}) can never stand in for these.
-		ExpectedOids: []rc.ExpectedOid{
-			{OID: rc.OidWorkloadAppID, ExpectedValue: p.AppID},
-			{OID: rc.OidWorkloadCodeHash, ExpectedValue: p.CodeHash},
-		},
-		// AllowDebugImages stays false: a non-production image is refused.
-	}
-	if p.TEE == rc.TeeTypeTDX {
-		pol.MRTD, pol.RTMR1, pol.RTMR2 = p.MRTD, p.RTMR1, p.RTMR2
-	} else {
-		pol.MRENCLAVE = p.MRENCLAVE
-	}
-	return pol
+	// Matched by exact OID: an app-installed value under another arc (Mini
+	// stamps those under 5.2.{n}) can never stand in for these.
+	return p.Measurement.policy(attServerURL, attServerTok,
+		rc.ExpectedOid{OID: rc.OidWorkloadAppID, ExpectedValue: p.AppID},
+		rc.ExpectedOid{OID: rc.OidWorkloadCodeHash, ExpectedValue: p.CodeHash})
 }
 
 // valid reports whether the pin is complete for its TEE.
@@ -143,19 +113,7 @@ func (p *AppPin) valid() error {
 	if len(p.AppID) != 16 || len(p.CodeHash) != 32 {
 		return errors.New("the pin lacks the app id or the code hash")
 	}
-	switch p.TEE {
-	case rc.TeeTypeTDX:
-		if len(p.MRTD) != tdxRegisterLen || len(p.RTMR1) != tdxRegisterLen || len(p.RTMR2) != tdxRegisterLen {
-			return errors.New("the pin lacks a TDX measurement")
-		}
-	case rc.TeeTypeSGX:
-		if len(p.MRENCLAVE) != 32 {
-			return errors.New("the pin lacks the MRENCLAVE")
-		}
-	default:
-		return errors.New("the pin names no TEE")
-	}
-	return nil
+	return p.Measurement.valid()
 }
 
 func hexLen(s string, n int) ([]byte, error) {

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Privasys/cli/internal/apppolicy"
+	"github.com/Privasys/cli/internal/apptarget"
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/ratls"
@@ -24,22 +25,35 @@ const defaultAttServer = "https://as.privasys.org/verify"
 // the quote against the attestation server. There is no control-plane path —
 // attestation is the client's job, not something to be told by a proxy.
 func newAttestCmd() *cobra.Command {
-	var outDir, host, attServer, mrenclave, mrtd string
+	var outDir, host, attServer, mr string
 	var allowedPlatforms []string
 	var noChallenge, showExt bool
 	cmd := &cobra.Command{
-		Use:   "attest <app-id>",
-		Short: "Verify an app's enclave client-side (RA-TLS challenge + quote verification)",
+		Use:   "attest <app>",
+		Short: "Verify an app's enclave: fresh challenge, quote and measurement",
 		Long: `Connects to the app's enclave over RA-TLS (through the gateway's L4 splice),
 challenges it with a fresh nonce, and verifies the quote against the attestation
-server. The CLI trusts the enclave's hardware attestation, never the control
-plane. The evidence is obtained after the handshake (RA-TLS v2); challenge mode
+server. The evidence is obtained after the handshake (RA-TLS v2); challenge mode
 binds it to this connection.
+
+It then checks that the enclave is this app, as "apps call" does before it sends
+anything: the host's recorded measurement, the app id and the running version's
+code hash. The platform's records can only make the check stricter; what you
+trust is the hardware quote. With --host nothing is asked of the platform, so
+only the quote and what you pin yourself (--mr, --allowed-platform) are checked.
+
+"privasys attest" and "privasys apps attest" are the same command.
 
   --host         enclave gateway FQDN (default: resolved from the app)
   --no-challenge use deterministic mode instead of a fresh challenge
   --att-server   attestation server verify endpoint
-  --mrenclave / --mrtd  pin an expected measurement (hex)
+  --mr           the measurement you expect, as the "mr" row prints it:
+                   sgx:<mrenclave>              Intel SGX
+                   tdx:<mrtd>:<rtmr1>:<rtmr2>   Intel TDX
+                   snp:<measurement>            AMD SEV-SNP
+                 An enclave of another type does not match. The three TDX values
+                 go together: RTMR2 covers the OS image, but only the firmware
+                 (MRTD) and boot loader (RTMR1) make it trustworthy.
   --allowed-platform    pin the physical machine(s) the evidence may come from
                  (hex platform id as printed in the "platform" row; repeatable)
   --extensions   print the certificate's OID extensions
@@ -61,6 +75,7 @@ binds it to this connection.
 			// about, and an app with no approved policy simply has none.
 			var storedPolicySeq uint64
 			var storedPolicyDigest string
+			var pin *ratls.AppPin
 			if serverName == "" {
 				client, err := apiClient(cmd, env)
 				if err != nil {
@@ -70,9 +85,13 @@ binds it to this connection.
 				if err != nil {
 					return err
 				}
-				serverName, err = client.ActiveDeploymentHost(ctx, appID)
+				app, err := client.GetApp(ctx, appID)
 				if err != nil {
-					return fmt.Errorf("%w; pass --host <enclave-fqdn>", err)
+					return err
+				}
+				serverName, pin, err = apptarget.Resolve(ctx, client, app, appID)
+				if err != nil {
+					return fmt.Errorf("%w (--host <enclave-fqdn> attests a host without checking which app it runs)", err)
 				}
 				storedPolicySeq, storedPolicyDigest = apppolicy.Stored(ctx, client, appID)
 			}
@@ -85,7 +104,7 @@ binds it to this connection.
 			res, err := ratls.Verify(ctx, ratls.Params{
 				Host: serverName, Port: 443, ServerName: serverName,
 				Challenge: nonce, AttServerURL: attServer, AttServerTok: attTok,
-				ExpectMRENCLA: mrenclave, ExpectMRTD: mrtd, AllowedPlatformIDs: allowedPlatforms,
+				Pin: pin, ExpectMR: mr, AllowedPlatformIDs: allowedPlatforms,
 			})
 			if err != nil {
 				return err
@@ -115,7 +134,8 @@ binds it to this connection.
 				fmt.Fprintln(cmd.OutOrStdout(), apppolicy.Status(att, ok, storedPolicySeq, storedPolicyDigest))
 			}
 			if !res.Verified {
-				return fmt.Errorf("attestation NOT verified: %s", res.VerifyError)
+				// A refusal, whatever the reason says: exit code 1.
+				return ratls.Refused("attestation NOT verified: %s", res.VerifyError)
 			}
 			return nil
 		},
@@ -123,8 +143,7 @@ binds it to this connection.
 	cmd.Flags().StringVar(&host, "host", "", "enclave gateway FQDN (default: resolved from the app)")
 	cmd.Flags().BoolVar(&noChallenge, "no-challenge", false, "use deterministic mode instead of a fresh challenge")
 	cmd.Flags().StringVar(&attServer, "att-server", defaultAttServer, "attestation server verify endpoint")
-	cmd.Flags().StringVar(&mrenclave, "mrenclave", "", "pin an expected MRENCLAVE (hex)")
-	cmd.Flags().StringVar(&mrtd, "mrtd", "", "pin an expected MRTD (hex)")
+	cmd.Flags().StringVar(&mr, "mr", "", "the measurement you expect, as the \"mr\" row prints it (sgx:…, tdx:…:…:… or snp:…)")
 	cmd.Flags().StringArrayVar(&allowedPlatforms, "allowed-platform", nil, "pin the physical machine(s) the evidence may come from (hex platform id; repeatable)")
 	cmd.Flags().BoolVar(&showExt, "extensions", false, "print the certificate's OID extensions")
 	cmd.Flags().StringVar(&outDir, "out", "", "directory to dump attestation artifacts into")
@@ -142,6 +161,7 @@ func directTable(r *ratls.Result) output.Table {
 	if r.QuoteStatus != "" {
 		rows = append(rows, []string{"quote status", r.QuoteStatus})
 	}
+	rows = append(rows, measurementRows(r.Measurement)...)
 	if r.PlatformID != "" {
 		platform := r.PlatformID
 		if r.PlatformInstanceID != "" && r.PPID != "" {
@@ -171,11 +191,37 @@ func directTable(r *ratls.Result) output.Table {
 			rows = append(rows, []string{"gpu uuid", r.GPU.UUID})
 		}
 	}
+	if r.Verified {
+		app := "measurement, app id and code match the running deployment"
+		if !r.AppChecked {
+			app = "not checked (--host): the quote does not say which app this is"
+		}
+		rows = append(rows, []string{"app", app})
+	}
 	rows = append(rows, []string{"VERIFIED", fmt.Sprintf("%t", r.Verified)})
 	if r.VerifyError != "" {
 		rows = append(rows, []string{"error", r.VerifyError})
 	}
 	return output.Table{Headers: []string{"FIELD", "VALUE"}, Rows: rows}
+}
+
+// measurementRows are the registers of the enclave's type, then the whole
+// measurement as --mr takes it.
+func measurementRows(m *ratls.MeasurementInfo) [][]string {
+	if m == nil {
+		return nil
+	}
+	note := ""
+	if !m.Verified {
+		note = " [unverified]"
+	}
+	var rows [][]string
+	for _, r := range [][2]string{{"mrenclave", m.MRENCLAVE}, {"mrtd", m.MRTD}, {"rtmr1", m.RTMR1}, {"rtmr2", m.RTMR2}, {"measurement", m.Measurement}, {"mr", m.MR}} {
+		if r[1] != "" {
+			rows = append(rows, []string{r[0], r[1] + note})
+		}
+	}
+	return rows
 }
 
 func oidTable(r *ratls.Result) output.Table {

@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Privasys/cli/internal/api"
+	"github.com/Privasys/cli/internal/apptarget"
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/ratls"
@@ -2280,7 +2281,7 @@ sent.
 			}
 			// The pin comes from the app's running deployment even when
 			// --host names the address: whatever answers must be this app.
-			depHost, pin, err := appCallTarget(ctx, client, app, appID)
+			depHost, pin, err := apptarget.Resolve(ctx, client, app, appID)
 			if err != nil {
 				return err
 			}
@@ -2639,7 +2640,7 @@ Two shapes, which combine:
                   {"entries":[...],"platforms":[...]})
   --any-attested  add the "*" entry (any attested caller)
   --platform      platform identity callers may run on (hex, as
-                  "privasys attest" reports it; repeatable). Enforced on every
+                  "privasys apps attest" reports it; repeatable). Enforced on every
                   caller's quote, pinned ones included.
   --attestation-server  your own attestation server (https URL): the callers'
                   quotes are verified there instead of by the Privasys

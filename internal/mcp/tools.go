@@ -17,6 +17,7 @@ import (
 
 	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/apppolicy"
+	"github.com/Privasys/cli/internal/apptarget"
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/ratls"
 	"github.com/Privasys/cli/internal/secrets"
@@ -1073,7 +1074,7 @@ func (s *Server) registerTools() {
 				if err != nil {
 					return nil, err
 				}
-				host, pin, err := appCallTarget(ctx, d, app, id)
+				host, pin, err := apptarget.Resolve(ctx, d.Client, app, id)
 				if err != nil {
 					return nil, err
 				}
@@ -1326,14 +1327,14 @@ func (s *Server) registerTools() {
 		},
 		{
 			Name: "attest",
-			Description: "Verify an app's enclave client-side: connect over RA-TLS, challenge it with a fresh nonce, and verify the quote against the attestation server. Does not trust the control plane. " +
+			Description: "Verify an app's enclave client-side: connect over RA-TLS, challenge it with a fresh nonce, and verify the quote against the attestation server; then check that the enclave is this app (recorded measurement, app id, running version's code hash), as apps_call does. " +
+				"'measurement' is what the enclave booted: 'mr' is the whole of it as one value, to pass back as mr. 'app_checked' is false with host, where nothing says which app answers. " +
 				"'policy.status' says whether the app enforces the policy its owner last approved (see apps_policy_show); a STALE or NOT ENFORCING status means the running app is behind its owner's approval and should be redeployed.",
 			Schema: obj(map[string]interface{}{
 				"app_id":       strProp("the app id (used to resolve the enclave hostname)"),
-				"host":         strProp("enclave gateway FQDN (optional; bypasses control-plane lookup)"),
+				"host":         strProp("enclave gateway FQDN (optional; bypasses control-plane lookup, so which app answers is not checked)"),
 				"no_challenge": boolProp("use deterministic mode instead of a fresh challenge"),
-				"mrenclave":    strProp("pin an expected MRENCLAVE (hex); verification fails if the enclave differs"),
-				"mrtd":         strProp("pin an expected MRTD (hex); verification fails if the enclave differs"),
+				"mr":           strProp("the measurement you expect, as 'measurement.mr' gives it: sgx:<mrenclave>, tdx:<mrtd>:<rtmr1>:<rtmr2> or snp:<measurement>; verification fails if the enclave differs or is of another type"),
 				"allowed_platform": map[string]interface{}{
 					"type":        "array",
 					"items":       map[string]interface{}{"type": "string"},
@@ -1341,14 +1342,25 @@ func (s *Server) registerTools() {
 				},
 			}, "app_id"),
 			Handler: func(ctx context.Context, d Deps, args map[string]interface{}) (interface{}, error) {
+				// The arguments mr replaced: refused, so a client that still
+				// sends one is never told "verified" without its check.
+				for _, old := range []string{"mrenclave", "mrtd"} {
+					if args[old] != nil {
+						return nil, fmt.Errorf("%s was replaced by mr (sgx:<mrenclave> or tdx:<mrtd>:<rtmr1>:<rtmr2>); nothing was verified", old)
+					}
+				}
 				host := argStr(args, "host")
+				var pin *ratls.AppPin
 				if host == "" {
 					id, err := requireStr(args, "app_id")
 					if err != nil {
 						return nil, err
 					}
-					host, err = d.Client.ActiveDeploymentHost(ctx, id)
+					app, err := d.Client.GetApp(ctx, id)
 					if err != nil {
+						return nil, err
+					}
+					if host, pin, err = apptarget.Resolve(ctx, d.Client, app, id); err != nil {
 						return nil, err
 					}
 				}
@@ -1359,8 +1371,8 @@ func (s *Server) registerTools() {
 				}
 				res, err := ratls.Verify(ctx, ratls.Params{
 					Host: host, Port: 443, ServerName: host,
-					Challenge: nonce, AttServerURL: "https://as.privasys.org/verify", AttServerTok: attTok,
-					ExpectMRENCLA: argStr(args, "mrenclave"), ExpectMRTD: argStr(args, "mrtd"),
+					Challenge: nonce, AttServerURL: attServerURL, AttServerTok: attTok,
+					Pin: pin, ExpectMR: argStr(args, "mr"),
 					AllowedPlatformIDs: argStrSlice(args, "allowed_platform"),
 				})
 				if err != nil {

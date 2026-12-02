@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/Privasys/cli/internal/apptarget"
 	"github.com/Privasys/cli/internal/ratls"
 )
 
@@ -37,7 +38,7 @@ func callAppDirect(ctx context.Context, d Deps, appID, fn string, body interface
 	if aType == "container" {
 		path = containerPath(app, fn)
 	}
-	host, pin, err := appCallTarget(ctx, d, app, appID)
+	host, pin, err := apptarget.Resolve(ctx, d.Client, app, appID)
 	if err != nil {
 		return nil, err
 	}

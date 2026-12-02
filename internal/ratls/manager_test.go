@@ -20,8 +20,8 @@ func validManagerParams() ManagerParams {
 	reg := func(b byte) []byte { return bytes.Repeat([]byte{b}, tdxRegisterLen) }
 	return ManagerParams{
 		Host: "127.0.0.1", ServerName: "eu-1-mgr.apps.example",
-		EnclaveID: bytes.Repeat([]byte{7}, 16),
-		MRTD:      reg(1), RTMR1: reg(2), RTMR2: reg(3),
+		EnclaveID:    bytes.Repeat([]byte{7}, 16),
+		Runtime:      Measurement{TEE: rc.TeeTypeTDX, MRTD: reg(1), RTMR1: reg(2), RTMR2: reg(3)},
 		AttServerURL: "https://as.example/verify", AttServerTok: "att",
 		Path: "/api/v1/containers/app/logs?stream=stderr", Bearer: "owner-bearer",
 	}
@@ -33,8 +33,8 @@ func TestManagerPolicyPinsTheEnclave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pol.TEE != rc.TeeTypeTDX || !bytes.Equal(pol.MRTD, p.MRTD) || !bytes.Equal(pol.RTMR1, p.RTMR1) ||
-		!bytes.Equal(pol.RTMR2, p.RTMR2) || pol.AllowDebugImages || pol.QuoteVerification == nil {
+	if pol.TEE != rc.TeeTypeTDX || !bytes.Equal(pol.MRTD, p.Runtime.MRTD) || !bytes.Equal(pol.RTMR1, p.Runtime.RTMR1) ||
+		!bytes.Equal(pol.RTMR2, p.Runtime.RTMR2) || pol.AllowDebugImages || pol.QuoteVerification == nil {
 		t.Errorf("policy = %+v", pol)
 	}
 	if len(pol.ExpectedOids) != 2 || pol.ExpectedOids[0].OID != rc.OidEnclaveInstanceID ||
@@ -42,8 +42,17 @@ func TestManagerPolicyPinsTheEnclave(t *testing.T) {
 		pol.ExpectedOids[1].OID != rc.OidImageProfile || string(pol.ExpectedOids[1].ExpectedValue) != "production" {
 		t.Errorf("expected OIDs = %+v", pol.ExpectedOids)
 	}
-	if o := managerOptions(p); o.Trust != rc.TrustFleet || o.Attestation != rc.AttestationChallenge || len(o.Context) != rc.ContextLen {
+}
+
+// Every direct command connects this way: fleet chain, fresh bound challenge.
+func TestEndpointOptions(t *testing.T) {
+	nonce := NewNonce()
+	o := endpoint{serverName: "app.example", challenge: nonce}.options()
+	if o.Trust != rc.TrustFleet || o.Attestation != rc.AttestationChallenge || !bytes.Equal(o.Context, nonce) || len(nonce) != rc.ContextLen || o.ServerName != "app.example" {
 		t.Errorf("options = %+v", o)
+	}
+	if o := (endpoint{}).options(); o.Trust != rc.TrustFleet || o.Attestation != rc.AttestationDeterministic || o.Context != nil {
+		t.Errorf("options without a challenge = %+v", o)
 	}
 }
 
@@ -51,9 +60,9 @@ func TestManagerPolicyPinsTheEnclave(t *testing.T) {
 func TestManagerGetRefusesWithoutAFullPin(t *testing.T) {
 	for name, mutate := range map[string]func(*ManagerParams){
 		"no enclave id": func(p *ManagerParams) { p.EnclaveID = nil },
-		"no MRTD":       func(p *ManagerParams) { p.MRTD = nil },
-		"short RTMR1":   func(p *ManagerParams) { p.RTMR1 = p.RTMR1[:10] },
-		"no RTMR2":      func(p *ManagerParams) { p.RTMR2 = nil },
+		"no MRTD":       func(p *ManagerParams) { p.Runtime.MRTD = nil },
+		"short RTMR1":   func(p *ManagerParams) { p.Runtime.RTMR1 = p.Runtime.RTMR1[:10] },
+		"no RTMR2":      func(p *ManagerParams) { p.Runtime.RTMR2 = nil },
 		"no att token":  func(p *ManagerParams) { p.AttServerTok = "" },
 	} {
 		p := validManagerParams()

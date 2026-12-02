@@ -89,6 +89,7 @@ func newAppsCmd() *cobra.Command {
 		newAppsStopCmd(),
 		newAppsAPICmd(),
 		newAppsMcpCmd(),
+		newAttestCmd(),
 		newAppsCallCmd(),
 		newAppsLogsCmd(),
 		newAppsConfigureCmd(),

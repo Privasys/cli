@@ -113,7 +113,7 @@ func TestPinForRefusesAnIncompletePin(t *testing.T) {
 func TestCallRefusesWithoutAPin(t *testing.T) {
 	for name, pin := range map[string]*AppPin{
 		"none":    nil,
-		"partial": {TEE: rc.TeeTypeTDX, AppID: make([]byte, 16), CodeHash: make([]byte, 32)},
+		"partial": {Measurement: Measurement{TEE: rc.TeeTypeTDX}, AppID: make([]byte, 16), CodeHash: make([]byte, 32)},
 	} {
 		var out bytes.Buffer
 		_, err := Call(context.Background(), CallParams{Host: "192.0.2.1", ServerName: "app.example", AppType: "container",

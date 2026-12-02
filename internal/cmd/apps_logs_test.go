@@ -21,7 +21,7 @@ func TestLogsTargetNeedsTheManagerFromThePlatform(t *testing.T) {
 		t.Fatal(err)
 	}
 	if w.manager != "eu-france-1-mgr.apps.example" || w.dial != "203.0.113.7" || w.port != 8443 || w.container != "my-app" || len(w.enclaveID) != 16 || w.enclaveID[0] != 0x0f ||
-		len(w.mrtd) != 48 || w.rtmr1[0] != 0x22 || w.rtmr2[0] != 0x33 {
+		len(w.runtime.MRTD) != 48 || w.runtime.RTMR1[0] != 0x22 || w.runtime.RTMR2[0] != 0x33 {
 		t.Errorf("target = %+v", w)
 	}
 	if _, err := logsTarget(app, nil); err == nil {

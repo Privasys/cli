@@ -9,11 +9,10 @@ package ratls
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	rc "enclave-os-mini/clients/go/ratls"
@@ -28,19 +27,25 @@ type OID struct {
 
 // Result is the outcome of a direct, client-side attestation.
 type Result struct {
-	Host          string   `json:"host"`
-	TLSVersion    string   `json:"tls_version"`
-	CipherSuite   string   `json:"cipher_suite"`
-	Challenged    bool     `json:"challenged"`
-	NonceHex      string   `json:"nonce_hex,omitempty"`
-	QuoteType     string   `json:"quote_type"`
-	QuoteOID      string   `json:"quote_oid"`
-	ReportDataHex string   `json:"report_data_hex,omitempty"`
-	PubKeySHA256  string   `json:"pubkey_sha256"`
-	CustomOIDs    []OID    `json:"custom_oids,omitempty"`
-	QuoteStatus   string   `json:"quote_status,omitempty"`
-	TcbDate       string   `json:"tcb_date,omitempty"`
-	AdvisoryIDs   []string `json:"advisory_ids,omitempty"`
+	Host          string `json:"host"`
+	TLSVersion    string `json:"tls_version"`
+	CipherSuite   string `json:"cipher_suite"`
+	Challenged    bool   `json:"challenged"`
+	NonceHex      string `json:"nonce_hex,omitempty"`
+	QuoteType     string `json:"quote_type"`
+	QuoteOID      string `json:"quote_oid"`
+	ReportDataHex string `json:"report_data_hex,omitempty"`
+	// Measurement is what the quote says the enclave booted.
+	Measurement *MeasurementInfo `json:"measurement,omitempty"`
+	// AppChecked is true when the evidence was also checked against the app's
+	// running deployment (Params.Pin): the recorded measurement, the app id and
+	// the version's code hash. False means only what the quote itself proves.
+	AppChecked   bool     `json:"app_checked"`
+	PubKeySHA256 string   `json:"pubkey_sha256"`
+	CustomOIDs   []OID    `json:"custom_oids,omitempty"`
+	QuoteStatus  string   `json:"quote_status,omitempty"`
+	TcbDate      string   `json:"tcb_date,omitempty"`
+	AdvisoryIDs  []string `json:"advisory_ids,omitempty"`
 	// Platform identity the attestation server read from the verified evidence
 	// (PCK Platform Instance ID, else PPID; SEV-SNP CHIP_ID), the value an
 	// --allowed-platform entry is matched against.
@@ -57,6 +62,20 @@ type Result struct {
 	VerifyError       string `json:"verify_error,omitempty"`
 	CertPEM           string `json:"-"`
 	QuoteRaw          []byte `json:"-"`
+}
+
+// MeasurementInfo is the measurement read from the quote, in hex. MR is the
+// whole of it as one value, the form --mr takes; the registers are the same
+// bytes apart. Verified repeats the verdict next to the values: when false,
+// they are only what the peer claims.
+type MeasurementInfo struct {
+	MR          string `json:"mr"`
+	MRENCLAVE   string `json:"mrenclave,omitempty"`
+	MRTD        string `json:"mrtd,omitempty"`
+	RTMR1       string `json:"rtmr1,omitempty"`
+	RTMR2       string `json:"rtmr2,omitempty"`
+	Measurement string `json:"measurement,omitempty"` // SEV-SNP MEASUREMENT
+	Verified    bool   `json:"verified"`
 }
 
 // GPU is the NVIDIA Confidential-Computing attestation verdict, present when the
@@ -76,32 +95,35 @@ type GPU struct {
 
 // Params configures a direct verification.
 type Params struct {
-	Host          string // enclave gateway FQDN
-	Port          int    // usually 443
-	ServerName    string // SNI (the workload hostname)
-	Challenge     []byte // nil => deterministic mode
-	AttServerURL  string // attestation server verify endpoint (quote verification)
-	AttServerTok  string // optional bearer for the attestation server
-	ExpectMRENCLA string // optional MRENCLAVE pin (hex)
-	ExpectMRTD    string // optional MRTD pin (hex)
+	Host         string // enclave gateway FQDN
+	Port         int    // usually 443
+	ServerName   string // SNI (the workload hostname)
+	Challenge    []byte // nil => deterministic mode
+	AttServerURL string // attestation server verify endpoint (quote verification)
+	AttServerTok string // optional bearer for the attestation server
+	// Pin, when set, is the app the enclave must be serving (apptarget.Resolve):
+	// the same checks a call makes before it sends anything.
+	Pin *AppPin
+	// ExpectMR, when set, is the measurement the caller expects, in the form
+	// ParseMeasurement reads. It is checked whatever the pin says.
+	ExpectMR string
 	// AllowedPlatformIDs pins the physical machines the evidence may come from
 	// (hex, matched by the attestation server and the SDK against the platform
 	// identity of the verified evidence). Needs AttServerURL.
 	AllowedPlatformIDs []string
 }
 
-// NewNonce returns a 32-byte random challenge nonce.
-func NewNonce() []byte {
-	b := make([]byte, 32)
-	rand.Read(b)
-	return b
-}
-
 // teeOf maps the evidence family of a connection to the TEE type the
-// verification policy expects ("tdx" and "tdx-gpu" are TDX; anything else SGX).
+// verification policy expects. An unknown family keeps the zero value (SGX),
+// which the verifier refuses as a mismatch.
 func teeOf(ev *rc.Evidence) rc.TeeType {
-	if ev != nil && strings.HasPrefix(ev.TEE, "tdx") {
-		return rc.TeeTypeTDX
+	if ev != nil {
+		switch ev.TEE {
+		case "tdx", "tdx-gpu":
+			return rc.TeeTypeTDX
+		case "sev-snp":
+			return rc.TeeTypeSEVSNP
+		}
 	}
 	return rc.TeeTypeSGX
 }
@@ -110,21 +132,26 @@ func teeOf(ev *rc.Evidence) rc.TeeType {
 // RA-TLS certificate. The returned Result is populated even when verification
 // fails (VerifyError set, Verified false) so callers can show what was seen.
 func Verify(ctx context.Context, p Params) (*Result, error) {
+	// An expectation that cannot be checked is refused, never dropped.
+	var expect *Measurement
+	if p.ExpectMR != "" {
+		m, err := ParseMeasurement(p.ExpectMR)
+		if err != nil {
+			return nil, Refused("the expected measurement: %w", err)
+		}
+		expect = &m
+	}
+	if p.Pin != nil {
+		if err := p.Pin.valid(); err != nil {
+			return nil, Refused("the app cannot be pinned: %w", err)
+		}
+	}
 	if p.Port == 0 {
 		p.Port = 443
 	}
-	opts := &rc.Options{ServerName: p.ServerName, Timeout: 20 * time.Second, Attestation: rc.AttestationDeterministic}
-	if len(p.Challenge) > 0 {
-		opts.Attestation = rc.AttestationChallenge
-		if len(p.Challenge) == rc.ContextLen {
-			// A 32-byte challenge becomes the context itself, so the evidence
-			// commits to the value the caller chose.
-			opts.Context = p.Challenge
-		}
-	}
-	client, err := rc.Connect(p.Host, p.Port, opts)
+	client, err := connect(endpoint{host: p.Host, port: p.Port, serverName: p.ServerName, challenge: p.Challenge, timeout: 20 * time.Second})
 	if err != nil {
-		return nil, fmt.Errorf("RA-TLS connect to %s:%d: %w", p.Host, p.Port, err)
+		return nil, err
 	}
 	defer client.Close()
 
@@ -145,32 +172,65 @@ func Verify(ctx context.Context, p Params) (*Result, error) {
 	// the unverified evidence for display when verification fails.
 	pre := client.InspectCert()
 
-	policy := &rc.VerificationPolicy{TEE: teeOf(client.Evidence())}
-	if p.AttServerURL != "" {
+	tee := teeOf(client.Evidence())
+	policy := &rc.VerificationPolicy{TEE: tee}
+	if p.Pin != nil {
+		policy = p.Pin.policy(p.AttServerURL, p.AttServerTok)
+	} else if p.AttServerURL != "" {
 		policy.QuoteVerification = &rc.QuoteVerificationConfig{Endpoint: p.AttServerURL, Token: p.AttServerTok}
 	}
 	policy.AllowedPlatformIDs = p.AllowedPlatformIDs
-	if p.ExpectMRENCLA != "" {
-		if b, e := hex.DecodeString(p.ExpectMRENCLA); e == nil {
-			policy.MRENCLAVE = b
-		}
-	}
-	if p.ExpectMRTD != "" {
-		if b, e := hex.DecodeString(p.ExpectMRTD); e == nil {
-			policy.MRTD = b
-		}
-	}
 
 	info, verr := client.VerifyCertificate(policy)
+	if verr == nil {
+		verr = expectMeasurement(expect, tee, info)
+	} else {
+		info = pre // fall back to the unverified inspection for display
+	}
+	res.Verified = verr == nil
+	res.AppChecked = res.Verified && p.Pin != nil
 	if verr != nil {
 		res.VerifyError = verr.Error()
-		info = pre // fall back to the unverified inspection for display
-	} else {
-		res.Verified = true
 	}
 
+	res.Measurement = measurementInfo(tee, info, res.Verified)
 	fill(res, info)
 	return res, nil
+}
+
+// expectMeasurement compares the verified quote with the measurement the
+// caller asked for. A quote of another TEE is a mismatch, not a skipped check.
+func expectMeasurement(expect *Measurement, tee rc.TeeType, info rc.CertInfo) error {
+	if expect == nil {
+		return nil
+	}
+	if info.Quote == nil {
+		return errors.New("the enclave gave no quote to compare with the expected measurement")
+	}
+	got, err := measurementOf(tee, info.Quote.Raw)
+	if err != nil {
+		return err
+	}
+	if got.String() != expect.String() {
+		return fmt.Errorf("measurement mismatch: got %s, expected %s", got, expect)
+	}
+	return nil
+}
+
+// measurementInfo is the measurement of the quote for display, nil when there
+// is none to read.
+func measurementInfo(tee rc.TeeType, info rc.CertInfo, verified bool) *MeasurementInfo {
+	if info.Quote == nil {
+		return nil
+	}
+	m, err := measurementOf(tee, info.Quote.Raw)
+	if err != nil {
+		return nil
+	}
+	return &MeasurementInfo{MR: m.String(), Verified: verified,
+		MRENCLAVE: hex.EncodeToString(m.MRENCLAVE),
+		MRTD:      hex.EncodeToString(m.MRTD), RTMR1: hex.EncodeToString(m.RTMR1), RTMR2: hex.EncodeToString(m.RTMR2),
+		Measurement: hex.EncodeToString(m.SNP)}
 }
 
 func fill(res *Result, info rc.CertInfo) {
