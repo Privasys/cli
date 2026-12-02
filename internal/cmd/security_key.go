@@ -299,7 +299,8 @@ asks you to confirm, then has your security key sign it, and writes the proof
 to --out for the requester's --approval-proof.
 
 You must be able to read the key's policy (its owner, a manager or an
-auditor). Works on Windows, Linux and macOS.`,
+auditor). Works on Windows, Linux and macOS (macOS not yet tested with a
+hardware key).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
