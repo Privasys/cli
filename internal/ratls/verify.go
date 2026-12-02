@@ -141,6 +141,9 @@ func Verify(ctx context.Context, p Params) (*Result, error) {
 		}
 		expect = &m
 	}
+	if p.AttServerURL == "" {
+		return nil, Refused("no attestation server, so the enclave's quote cannot be verified")
+	}
 	if p.Pin != nil {
 		if err := p.Pin.valid(); err != nil {
 			return nil, Refused("the app cannot be pinned: %w", err)
@@ -176,7 +179,7 @@ func Verify(ctx context.Context, p Params) (*Result, error) {
 	policy := &rc.VerificationPolicy{TEE: tee}
 	if p.Pin != nil {
 		policy = p.Pin.policy(p.AttServerURL, p.AttServerTok)
-	} else if p.AttServerURL != "" {
+	} else {
 		policy.QuoteVerification = &rc.QuoteVerificationConfig{Endpoint: p.AttServerURL, Token: p.AttServerTok}
 	}
 	policy.AllowedPlatformIDs = p.AllowedPlatformIDs

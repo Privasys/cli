@@ -1349,6 +1349,14 @@ func (s *Server) registerTools() {
 						return nil, fmt.Errorf("%s was replaced by mr (sgx:<mrenclave> or tdx:<mrtd>:<rtmr1>:<rtmr2>); nothing was verified", old)
 					}
 				}
+				mr, err := expectationArg(args, "mr")
+				if err != nil {
+					return nil, err
+				}
+				platforms, err := expectationListArg(args, "allowed_platform")
+				if err != nil {
+					return nil, err
+				}
 				host := argStr(args, "host")
 				var pin *ratls.AppPin
 				if host == "" {
@@ -1372,8 +1380,7 @@ func (s *Server) registerTools() {
 				res, err := ratls.Verify(ctx, ratls.Params{
 					Host: host, Port: 443, ServerName: host,
 					Challenge: nonce, AttServerURL: attServerURL, AttServerTok: attTok,
-					Pin: pin, ExpectMR: argStr(args, "mr"),
-					AllowedPlatformIDs: argStrSlice(args, "allowed_platform"),
+					Pin: pin, ExpectMR: mr, AllowedPlatformIDs: platforms,
 				})
 				if err != nil {
 					return nil, err

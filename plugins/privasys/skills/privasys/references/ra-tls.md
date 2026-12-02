@@ -31,7 +31,8 @@ re-issues the certificate for that connection. The `privasys apps attest` comman
 `attest` MCP tool do exactly this: a fresh-nonce challenge plus a quote check
 against the attestation server. They then check that the enclave is the app you
 named: its host's recorded measurement, the app id and the running version's code
-hash. With a host instead of an app, that last check is skipped
+hash. Those are the platform's records; a measurement the user knows themselves,
+passed as `mr`, is the check that does not rely on them. With a host instead of an app, that last check is skipped
 (`app_checked: false`).
 
 The measurement is one value, `mr`: `sgx:<mrenclave>`, `tdx:<mrtd>:<rtmr1>:<rtmr2>`

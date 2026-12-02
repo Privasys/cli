@@ -38,9 +38,10 @@ binds it to this connection.
 
 It then checks that the enclave is this app, as "apps call" does before it sends
 anything: the host's recorded measurement, the app id and the running version's
-code hash. The platform's records can only make the check stricter; what you
-trust is the hardware quote. With --host nothing is asked of the platform, so
-only the quote and what you pin yourself (--mr, --allowed-platform) are checked.
+code hash. That comparison is with the platform's own records, so it shows you reached the
+app the platform says it runs. To check without relying on those records, pin a
+measurement you know yourself (--mr). With --host nothing is asked of the
+platform: only the quote and what you pin yourself are checked.
 
 "privasys attest" and "privasys apps attest" are the same command.
 
@@ -65,6 +66,12 @@ only the quote and what you pin yourself (--mr, --allowed-platform) are checked.
 				return err
 			}
 			ctx := cmd.Context()
+			// An empty --mr (an unset variable in a script) is not "no --mr".
+			if cmd.Flags().Changed("mr") {
+				if _, err := ratls.ParseMeasurement(mr); err != nil {
+					return ratls.Refused("--mr: %w", err)
+				}
+			}
 
 			// Resolve the enclave gateway hostname. --host bypasses the control
 			// plane entirely; otherwise we read the app's hostname from the
@@ -91,7 +98,7 @@ only the quote and what you pin yourself (--mr, --allowed-platform) are checked.
 				}
 				serverName, pin, err = apptarget.Resolve(ctx, client, app, appID)
 				if err != nil {
-					return fmt.Errorf("%w (--host <enclave-fqdn> attests a host without checking which app it runs)", err)
+					return err
 				}
 				storedPolicySeq, storedPolicyDigest = apppolicy.Stored(ctx, client, appID)
 			}

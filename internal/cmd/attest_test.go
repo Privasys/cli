@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -20,6 +21,19 @@ func TestAttestIsUnderAppsToo(t *testing.T) {
 		}
 		if c.Flags().Lookup("mr") == nil || c.Flags().Lookup("mrtd") != nil || c.Flags().Lookup("mrenclave") != nil {
 			t.Errorf("%v: flags", path)
+		}
+	}
+}
+
+// A script whose variable is unset passes an empty --mr: refused before
+// anything is looked up, never "verified" without it.
+func TestAttestRefusesABadMR(t *testing.T) {
+	t.Setenv("PRIVASYS_CONFIG_DIR", t.TempDir())
+	for _, mr := range []string{"", " ", "sgx:zz", "tdx:" + strings.Repeat("11", 48)} {
+		root := NewRoot()
+		root.SetArgs([]string{"apps", "attest", "my-app", "--host", "192.0.2.1", "--mr", mr})
+		if err := root.Execute(); !errors.Is(err, ratls.ErrRefused) || !strings.Contains(err.Error(), "--mr") {
+			t.Errorf("--mr %q: %v", mr, err)
 		}
 	}
 }

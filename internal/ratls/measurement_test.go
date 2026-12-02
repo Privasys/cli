@@ -106,10 +106,15 @@ func TestExpectMeasurement(t *testing.T) {
 // A bad --mr or an incomplete pin is refused before any connection.
 func TestVerifyRefusesWhatItCannotCheck(t *testing.T) {
 	for name, p := range map[string]Params{
-		"typo in mr":  {ExpectMR: "sgx:zz"},
-		"partial pin": {Pin: &AppPin{Measurement: Measurement{TEE: rc.TeeTypeTDX}, AppID: make([]byte, 16), CodeHash: make([]byte, 32)}},
+		"typo in mr":            {ExpectMR: "sgx:zz"},
+		"blank mr":              {ExpectMR: " "},
+		"no attestation server": {},
+		"partial pin":           {Pin: &AppPin{Measurement: Measurement{TEE: rc.TeeTypeTDX}, AppID: make([]byte, 16), CodeHash: make([]byte, 32)}},
 	} {
 		p.Host, p.ServerName = "192.0.2.1", "app.example"
+		if name != "no attestation server" {
+			p.AttServerURL = "https://as.example/verify"
+		}
 		if _, err := Verify(context.Background(), p); !errors.Is(err, ErrRefused) {
 			t.Errorf("%s: %v", name, err)
 		}

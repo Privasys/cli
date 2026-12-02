@@ -162,7 +162,7 @@ privasys apps list --format json | jq '.[].name'
 
 ## Attestation
 
-`privasys apps attest <app>` (also `privasys attest <app>`, the same command) is **always client-side**: the CLI connects to the app's enclave over RA-TLS (through the gateway's L4 splice), **challenges it with a fresh nonce**, and verifies the quote against the attestation server. You trust the enclave's hardware attestation, not the control plane — there is no server-side proxy path. It then checks that the enclave is this app, as `apps call` does: the host's recorded measurement, the app id and the running version's code hash. (`--host` asks the control plane nothing, so only the quote and what you pin yourself are checked, not which app answers.)
+`privasys apps attest <app>` (also `privasys attest <app>`, the same command) is **always client-side**: the CLI connects to the app's enclave over RA-TLS (through the gateway's L4 splice), **challenges it with a fresh nonce**, and verifies the quote against the attestation server. The hardware verdict never comes from the control plane: there is no server-side proxy path. It then checks that the enclave is this app, as `apps call` does: the host's recorded measurement, the app id and the running version's code hash. Those are the platform's own records; to check without relying on them, pin a measurement you know yourself with `--mr`. (`--host` asks the control plane nothing, so only the quote and what you pin yourself are checked, not which app answers.)
 
 ```sh
 privasys apps attest <app>                                  # challenge, verify, show the measurement
