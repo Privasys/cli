@@ -31,28 +31,48 @@ type MemberPolicy struct {
 
 // ReadMemberPolicies reads the key's policy from every member of d over
 // pinned RA-TLS. Every member must answer: a change is never planned on a
-// partial view.
+// partial view. An error matches ErrKeyNotFound only when every member
+// answered that it does not hold the key.
 func ReadMemberPolicies(ctx context.Context, d *api.VaultDirectory, ownerTok, attTok, handle string) ([]MemberPolicy, error) {
 	verify, err := verifyPolicy(d.MRENCLAVE, d.AttestationServer, attTok)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]MemberPolicy, 0, len(d.Endpoints))
-	for _, ep := range d.Endpoints {
+	return memberPolicies(d.Endpoints, func(ep string) (json.RawMessage, uint32, error) {
 		c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
 		if derr != nil {
-			return nil, fmt.Errorf("read the policy on %s: %w", ep, derr)
+			return nil, 0, derr
 		}
-		raw, v, perr := c.GetPolicyRaw(ctx, handle)
-		c.Close()
-		if perr != nil {
-			return nil, fmt.Errorf("read the policy on %s: %w", ep, perr)
+		defer c.Close()
+		return c.GetPolicyRaw(ctx, handle)
+	})
+}
+
+func memberPolicies(endpoints []string, read func(ep string) (json.RawMessage, uint32, error)) ([]MemberPolicy, error) {
+	out := make([]MemberPolicy, 0, len(endpoints))
+	var without []string
+	for _, ep := range endpoints {
+		raw, v, err := read(ep)
+		if vaultSaysNotFound(err) {
+			without = append(without, ep)
+			continue
 		}
-		pd, perr := vault.PolicyDigestJSON(raw)
-		if perr != nil {
-			return nil, fmt.Errorf("the policy on %s: %w", ep, perr)
+		if err != nil {
+			return nil, fmt.Errorf("read the policy on %s: %w", ep, err)
+		}
+		pd, err := vault.PolicyDigestJSON(raw)
+		if err != nil {
+			return nil, fmt.Errorf("the policy on %s: %w", ep, err)
 		}
 		out = append(out, MemberPolicy{Endpoint: ep, Raw: raw, Version: v, PD: pd})
+	}
+	switch {
+	case len(without) > 0 && len(out) == 0:
+		return nil, fmt.Errorf("none of its vaults holds the key: %w", ErrKeyNotFound)
+	case len(without) > 0:
+		return nil, fmt.Errorf("only some of its vaults hold the key: %s do not", strings.Join(without, ", "))
+	case len(out) == 0:
+		return nil, errors.New("the constellation has no vault")
 	}
 	return out, nil
 }

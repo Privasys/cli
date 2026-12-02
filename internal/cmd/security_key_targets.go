@@ -228,23 +228,38 @@ func describeProfile(p vault.AttestationProfile) string {
 
 // currentBuilds lists the builds a key is released to today.
 func currentBuilds(policy json.RawMessage) string {
+	var lines []string
+	for _, b := range acceptedBuilds(policy) {
+		lines = append(lines, "  Today:       "+b)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// acceptedBuilds describes each build a key is released to, one line each.
+// What cannot be read is said so, never passed off as no build.
+func acceptedBuilds(policy json.RawMessage) []string {
 	var p struct {
-		Principals struct {
+		Principals *struct {
 			Tees []struct {
 				Tee *vault.AttestationProfile `json:"Tee"`
 			} `json:"tees"`
 		} `json:"principals"`
 	}
-	if json.Unmarshal(policy, &p) != nil || len(p.Principals.Tees) == 0 {
-		return "  Today:       no build"
+	if json.Unmarshal(policy, &p) != nil || p.Principals == nil {
+		return []string{"the policy's builds cannot be read"}
+	}
+	if len(p.Principals.Tees) == 0 {
+		return []string{"no build"}
 	}
 	var lines []string
 	for _, t := range p.Principals.Tees {
-		if t.Tee != nil {
-			lines = append(lines, "  Today:       "+describeProfile(*t.Tee))
+		if t.Tee == nil {
+			lines = append(lines, "a build that cannot be read")
+			continue
 		}
+		lines = append(lines, describeProfile(*t.Tee))
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 // trustChange warns when a staged build names attestation servers or TCB

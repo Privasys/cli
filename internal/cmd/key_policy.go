@@ -23,7 +23,7 @@ import (
 func newKeyPolicyCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "key-policy",
-		Short: "Change the policy of a key you own directly on its vaults",
+		Short: "Show or change the policy of a key you own directly on its vaults",
 		Long: `For keys the platform has no command for, such as a machine's data key or
 an app's registry credential: the change is made on the key's vaults
 themselves, with your approval in the Privasys Wallet when the key's policy
@@ -33,7 +33,7 @@ Every vault must hold the same policy before anything changes. After the
 change each vault is read back. If some vaults took it and others did not,
 running the same command again finishes the change on the others only.`,
 	}
-	c.AddCommand(newKeyPolicyRetireRuntimeCmd(), newKeyPolicyTCBCmd(), newKeyPolicyAddHolderCmd(), newKeyPolicyRemoveHolderCmd(),
+	c.AddCommand(newKeyPolicyShowCmd(), newKeyPolicyRetireRuntimeCmd(), newKeyPolicyTCBCmd(), newKeyPolicyAddHolderCmd(), newKeyPolicyRemoveHolderCmd(),
 		newKeyPolicyAddCredentialCmd())
 	addApprovalProofFlag(c, true)
 	return c
@@ -192,10 +192,11 @@ func directKeyPolicyChange(cmd *cobra.Command, env *Env, client *api.Client, han
 	cmd.SetContext(ctx)
 	errOut := cmd.ErrOrStderr()
 	attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
-	dir, audience, vaultTok, members, err := findKeyVaults(ctx, env, client, handle, attTok)
+	home, err := findKeyVaults(ctx, env, client, handle, attTok)
 	if err != nil {
 		return err
 	}
+	dir, audience, vaultTok, members := home.dir, home.audience, home.vaultTok, home.members
 	canon := secrets.VaultCanonicaliser(dir, vaultTok, attTok)
 	plan, err := secrets.PlanDirectChange(ctx, members, expect, canon)
 	if err != nil {
@@ -308,38 +309,66 @@ func samePDs(ms []secrets.MemberPolicy) bool {
 	return true
 }
 
+// keyHome is the constellation a key was read from.
+type keyHome struct {
+	dir      *api.VaultDirectory
+	audience string
+	vaultTok string
+	members  []secrets.MemberPolicy
+	// active is whether it is the active constellation: after a vault roll an
+	// older one keeps the key's old copy.
+	active bool
+	// skipped says why an earlier constellation could not be read. The key may
+	// be there too.
+	skipped []string
+}
+
 // findKeyVaults finds the live constellation holding handle, where every
 // member answers with its policy.
-func findKeyVaults(ctx context.Context, env *Env, client *api.Client, handle, attTok string) (*api.VaultDirectory, string, string, []secrets.MemberPolicy, error) {
+func findKeyVaults(ctx context.Context, env *Env, client *api.Client, handle, attTok string) (*keyHome, error) {
 	cons, err := client.LiveVaultConstellations(ctx)
 	if err != nil {
-		return nil, "", "", nil, err
+		return nil, err
 	}
-	var lastErr error
+	return pickKeyHome(handle, cons, func(c api.LiveConstellation) (*keyHome, error) {
+		d, err := client.VaultDirectoryAt(ctx, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		audience, err := vaultApprovalAudience(d.OIDCAudience)
+		if err != nil {
+			return nil, err
+		}
+		tok, err := auth.VaultTokenFor(ctx, env.Cfg.Issuer, audience)
+		if err != nil {
+			return nil, err
+		}
+		members, err := secrets.ReadMemberPolicies(ctx, d, tok, attTok, handle)
+		if err != nil {
+			return nil, err
+		}
+		return &keyHome{dir: d, audience: audience, vaultTok: tok, members: members}, nil
+	})
+}
+
+// pickKeyHome returns the first constellation that read answers for. Only
+// "every vault says the key is not here" passes over one in silence.
+func pickKeyHome(handle string, cons []api.LiveConstellation, read func(api.LiveConstellation) (*keyHome, error)) (*keyHome, error) {
+	var skipped []string
 	for _, c := range cons {
-		d, derr := client.VaultDirectoryAt(ctx, c.ID)
-		if derr != nil {
-			lastErr = derr
-			continue
+		h, err := read(c)
+		if err == nil {
+			h.active, h.skipped = c.Active, skipped
+			return h, nil
 		}
-		audience, aerr := vaultApprovalAudience(d.OIDCAudience)
-		if aerr != nil {
-			lastErr = aerr
-			continue
+		if !errors.Is(err, secrets.ErrKeyNotFound) {
+			skipped = append(skipped, fmt.Sprintf("%s: %v", c.Name, err))
 		}
-		tok, terr := auth.VaultTokenFor(ctx, env.Cfg.Issuer, audience)
-		if terr != nil {
-			lastErr = terr
-			continue
-		}
-		members, merr := secrets.ReadMemberPolicies(ctx, d, tok, attTok, handle)
-		if merr != nil {
-			lastErr = merr
-			continue
-		}
-		return d, audience, tok, members, nil
 	}
-	return nil, "", "", nil, fmt.Errorf("no live constellation holds %s on every vault: %v", handle, lastErr)
+	if len(skipped) == 0 {
+		return nil, fmt.Errorf("no live constellation holds %s", handle)
+	}
+	return nil, fmt.Errorf("%s was not found, and some constellations could not be read: %s", handle, strings.Join(skipped, "; "))
 }
 
 // directApproval is the approval the key's own UpdatePolicy rule asks for,

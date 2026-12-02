@@ -73,7 +73,7 @@ Commands that take an app accept either its **id or its name** (e.g. `privasys a
 | `apps` | `list`, `describe`, `create`, `upload <app> <file.wasm>`, `delete`, `versions {list,create,upload}`, `deploy [--watch]`, `deployments`, `stop`, `api`, `mcp`, `call`, `logs`, `builds`, `owners {list,add,remove}`, `policy {show,approve}`, `upgrade`, `update` |
 | `account` | `show`, `update` |
 | `vault` | `create`, `list`, `rm`, `key {create,list,rm,sign,public,wrap,unwrap,rotate,renew,audit}`, `serve`, `credential register`, `approve` |
-| `key-policy` | `add-holder`, `remove-holder`, `add-credential`, `tcb-policy`, `retire-runtime` |
+| `key-policy` | `show`, `add-holder`, `remove-holder`, `add-credential`, `tcb-policy`, `retire-runtime` |
 | `team` | `list`, `add`, `set-role`, `remove` |
 | `billing` | `balance`, `usage`, `ledger`, `status`, `subscribe`, `buy-credits`, `portal` |
 | `attest` | `attest <app>`, also `apps attest <app>` (see [Attestation](#attestation)) |
