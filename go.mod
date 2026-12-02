@@ -7,6 +7,8 @@ require (
 	github.com/Privasys/enclave-os-virtual v0.0.0-20261201014944-658f424cae50
 	github.com/Privasys/enclave-vaults-client/go v0.0.0
 	github.com/descope/virtualwebauthn v1.0.5
+	github.com/ebitengine/purego v0.10.1
+	github.com/fxamacker/cbor/v2 v2.9.6
 	github.com/go-webauthn/webauthn v0.17.4
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/spf13/cobra v1.10.2
@@ -21,7 +23,6 @@ replace enclave-os-mini/clients/go => ../ra-tls-clients/go
 
 require (
 	github.com/danieljoos/wincred v1.2.3 // indirect
-	github.com/fxamacker/cbor/v2 v2.9.6 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/go-webauthn/x v0.2.6 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect

@@ -437,15 +437,14 @@ func newKeyPolicyAddHolderCmd() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "add-holder <key-handle> --holder <holder-id> [--op DeleteKey ...]",
-		Short: "Require a pinned wallet holder's phone approval for some operations (dev)",
+		Short: "Require a pinned wallet holder's phone approval for some operations",
 		Long: `Adds a pinned wallet holder to the key's policy, in a manager slot, and
 makes every rule that lets a person perform one of the named operations also
 require that holder's phone approval, which the vaults verify themselves.
 The key's existing conditions stay. The holder always approves rule changes
 too, so a sign-in alone can never remove it.
 
-In development: only vaults from vault-v0.47.0 check holders (dev-v0.48.0).
-Older vaults refuse the new policy and nothing changes.`,
+Vaults that predate holders refuse the new policy, and nothing changes.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, client, err := keyPolicyEnv(cmd)
@@ -471,7 +470,7 @@ func newKeyPolicyRemoveHolderCmd() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "remove-holder <key-handle> --holder <holder-id>",
-		Short: "Stop requiring a pinned wallet holder's approval (dev)",
+		Short: "Stop requiring a pinned wallet holder's approval",
 		Long: `Removes a pinned wallet holder from the key's policy: the rules no longer
 require its phone approval. The vaults accept this only with your approval
 AND the holder's own phone approval, since the key's rule changes require it.

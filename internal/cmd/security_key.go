@@ -96,12 +96,13 @@ func newVaultCredentialRegisterCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "register [--label <text>]",
 		Short: "Register a security key for vault approvals and print it",
-		Long: `Makes a new credential on a security key (or Windows Hello), for the relying
+		Long: `Makes a new credential on a security key (on Windows, also Windows Hello), for the relying
 party privasys-vault:, which no website can use. The key asks for its PIN or
 fingerprint. Prints the credential as a policy principal: give it to
 'privasys key-policy add-credential'.
 
-Windows only in this release.`,
+On Windows the system's WebAuthn API talks to the key; on Linux and macOS the
+CLI talks to it directly over USB (CTAP2) and asks for its PIN on the terminal.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			key, err := seckey.New()
@@ -162,7 +163,7 @@ func newKeyPolicyAddCredentialCmd() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "add-credential <key-handle> --credential <json or file> [--op DeleteKey ...]",
-		Short: "Require a pinned security key's approval for some operations (dev)",
+		Short: "Require a pinned security key's approval for some operations",
 		Long: `Adds a security key (from 'privasys vault credential register') to the key's
 policy, in a manager slot, and makes every rule that lets a person perform one
 of the named operations also require that key's approval, which the vaults
@@ -172,7 +173,8 @@ can never remove it.
 The security key must be on this machine: it signs the enrolment, which proves
 it is held, before you approve the change in the Privasys Wallet.
 
-In development: only vault builds with pinned credentials (step 2a) accept it.`,
+Vaults that predate pinned credentials refuse the new policy, and nothing
+changes.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cred, err := readCredential(credential)
@@ -293,7 +295,7 @@ asks you to confirm, then has your security key sign it, and writes the proof
 to --out for the requester's --approval-proof.
 
 You must be able to read the key's policy (its owner, a manager or an
-auditor). Windows only in this release.`,
+auditor). Works on Windows, Linux and macOS.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)

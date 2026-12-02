@@ -32,7 +32,7 @@ type Key interface {
 }
 
 // ErrUnsupported is returned where this release cannot reach a security key.
-var ErrUnsupported = errors.New("security keys are supported on Windows in this release")
+var ErrUnsupported = errors.New("security keys are supported on Windows, Linux and macOS")
 
 // Attested is the credential a registration's authenticator data carries.
 type Attested struct {
