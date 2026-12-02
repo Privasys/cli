@@ -96,11 +96,11 @@ func codeHash(app, version map[string]interface{}) ([]byte, error) {
 }
 
 // policy is the verification policy for the pin, with the remote quote
-// verification of attServerURL.
-func (p *AppPin) policy(attServerURL, attServerTok string) *rc.VerificationPolicy {
+// verification of qv.
+func (p *AppPin) policy(qv *rc.QuoteVerificationConfig) *rc.VerificationPolicy {
 	// Matched by exact OID: an app-installed value under another arc (Mini
 	// stamps those under 5.2.{n}) can never stand in for these.
-	return p.Measurement.policy(attServerURL, attServerTok,
+	return p.Measurement.policy(qv,
 		rc.ExpectedOid{OID: rc.OidWorkloadAppID, ExpectedValue: p.AppID},
 		rc.ExpectedOid{OID: rc.OidWorkloadCodeHash, ExpectedValue: p.CodeHash})
 }

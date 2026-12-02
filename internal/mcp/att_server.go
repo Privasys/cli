@@ -9,11 +9,12 @@ import (
 	"strings"
 
 	"github.com/Privasys/cli/internal/auth"
+	"github.com/Privasys/cli/internal/ratls"
 )
 
 // attServerURL is the attestation server every app call verifies the
 // enclave's quote with.
-const attServerURL = "https://as.privasys.org/verify"
+const attServerURL = ratls.PrivasysAttServer
 
 // expectationArg reads an argument that says what the enclave must be. The
 // server does not validate arguments against the schema, so one that is there

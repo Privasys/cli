@@ -29,7 +29,7 @@ func TestPinForAContainerOnTDX(t *testing.T) {
 	if p.TEE != rc.TeeTypeTDX || p.MRTD[0] != 0x11 || p.RTMR2[0] != 0x33 || p.AppID[0] != 0x0f || p.CodeHash[0] != 0xab || p.valid() != nil {
 		t.Errorf("pin = %+v", p)
 	}
-	pol := p.policy("https://as.example/verify", "att")
+	pol := p.policy(&rc.QuoteVerificationConfig{})
 	if pol.QuoteVerification == nil || pol.AllowDebugImages || !bytes.Equal(pol.RTMR1, p.RTMR1) || pol.MRENCLAVE != nil {
 		t.Errorf("policy = %+v", pol)
 	}
@@ -55,7 +55,7 @@ func TestPinForAWasmAppOnSGX(t *testing.T) {
 	if p.TEE != rc.TeeTypeSGX || p.MRENCLAVE[0] != 0x44 || p.CodeHash[0] != 0xcd || p.valid() != nil {
 		t.Errorf("pin = %+v", p)
 	}
-	if pol := p.policy("u", "t"); !bytes.Equal(pol.MRENCLAVE, p.MRENCLAVE) || pol.MRTD != nil {
+	if pol := p.policy(&rc.QuoteVerificationConfig{}); !bytes.Equal(pol.MRENCLAVE, p.MRENCLAVE) || pol.MRTD != nil {
 		t.Errorf("policy = %+v", pol)
 	}
 }
@@ -94,13 +94,22 @@ func TestPinForRefusesAnIncompletePin(t *testing.T) {
 	short := tdxDeployment()
 	short["enclave_rtmr1"] = "22"
 	cases := map[string]func() error{
-		"no deployment":       func() error { _, err := PinFor(app, nil, ver); return err },
-		"no measurement":      func() error { _, err := PinFor(app, map[string]interface{}{}, ver); return err },
-		"short RTMR1":         func() error { _, err := PinFor(app, short, ver); return err },
-		"no app id":           func() error { _, err := PinFor(map[string]interface{}{"app_type": "container"}, tdxDeployment(), ver); return err },
-		"image by tag":        func() error { _, err := PinFor(app, tdxDeployment(), map[string]interface{}{"container_image": "r:latest"}); return err },
-		"no version":          func() error { _, err := PinFor(app, tdxDeployment(), nil); return err },
-		"wasm, no cwasm_hash": func() error { _, err := PinFor(map[string]interface{}{"id": testAppID, "app_type": "wasm"}, tdxDeployment(), map[string]interface{}{}); return err },
+		"no deployment":  func() error { _, err := PinFor(app, nil, ver); return err },
+		"no measurement": func() error { _, err := PinFor(app, map[string]interface{}{}, ver); return err },
+		"short RTMR1":    func() error { _, err := PinFor(app, short, ver); return err },
+		"no app id": func() error {
+			_, err := PinFor(map[string]interface{}{"app_type": "container"}, tdxDeployment(), ver)
+			return err
+		},
+		"image by tag": func() error {
+			_, err := PinFor(app, tdxDeployment(), map[string]interface{}{"container_image": "r:latest"})
+			return err
+		},
+		"no version": func() error { _, err := PinFor(app, tdxDeployment(), nil); return err },
+		"wasm, no cwasm_hash": func() error {
+			_, err := PinFor(map[string]interface{}{"id": testAppID, "app_type": "wasm"}, tdxDeployment(), map[string]interface{}{})
+			return err
+		},
 	}
 	for name, f := range cases {
 		if f() == nil {

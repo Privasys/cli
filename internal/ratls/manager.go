@@ -51,10 +51,11 @@ func managerPolicy(p ManagerParams) (*rc.VerificationPolicy, error) {
 	if err := p.Runtime.valid(); err != nil {
 		return nil, err
 	}
-	if p.AttServerURL == "" || p.AttServerTok == "" {
-		return nil, errors.New("no attestation server token")
+	qv, err := quoteVerification(p.AttServerURL, p.AttServerTok)
+	if err != nil {
+		return nil, err
 	}
-	return p.Runtime.policy(p.AttServerURL, p.AttServerTok,
+	return p.Runtime.policy(qv,
 		rc.ExpectedOid{OID: rc.OidEnclaveInstanceID, ExpectedValue: p.EnclaveID},
 		rc.ExpectedOid{OID: rc.OidImageProfile, ExpectedValue: []byte(productionProfile)}), nil
 }

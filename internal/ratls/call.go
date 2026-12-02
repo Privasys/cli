@@ -29,8 +29,8 @@ type CallParams struct {
 	// wasm, whose connect_call carries no headers.
 	Headers      map[string][]string
 	Challenge    []byte // non-empty selects challenge mode (evidence bound to the connection)
-	AttServerURL string // required, with AttServerTok: the quote is always verified remotely
-	AttServerTok string
+	AttServerURL string // required: the quote is always verified remotely (quoteVerification)
+	AttServerTok string // required with the Privasys server, sent to no other
 	// Pin is required: the host's recorded measurements, the app id and the
 	// running version's code hash the serving leaf must carry (PinFor).
 	Pin *AppPin
@@ -48,8 +48,9 @@ var ErrNoQuoteVerification = Refused("no attestation-server token, so the enclav
 // leaf matches the pin (host measurements, app id, code hash). Container
 // responses (incl. chunked/SSE) stream to out; the response status is returned.
 func Call(ctx context.Context, p CallParams, out io.Writer) (int, error) {
-	if p.AttServerURL == "" || p.AttServerTok == "" {
-		return 0, ErrNoQuoteVerification
+	qv, err := quoteVerification(p.AttServerURL, p.AttServerTok)
+	if err != nil {
+		return 0, err
 	}
 	if err := p.Pin.valid(); err != nil {
 		return 0, Refused("the app cannot be pinned, so nothing was sent: %w", err)
@@ -57,7 +58,7 @@ func Call(ctx context.Context, p CallParams, out io.Writer) (int, error) {
 	// Verify the enclave BEFORE sending any application data (RA-TLS v2: the
 	// evidence was obtained after the handshake; this checks it).
 	client, err := connectVerified(endpoint{host: p.Host, serverName: p.ServerName, challenge: p.Challenge, timeout: 60 * time.Second},
-		p.Pin.policy(p.AttServerURL, p.AttServerTok))
+		p.Pin.policy(qv))
 	if err != nil {
 		return 0, err
 	}

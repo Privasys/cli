@@ -18,7 +18,7 @@ import (
 	"github.com/Privasys/cli/internal/ratls"
 )
 
-const defaultAttServer = "https://as.privasys.org/verify"
+const defaultAttServer = ratls.PrivasysAttServer
 
 // newAttestCmd builds `attest`, which is always client-side: the CLI connects
 // to the enclave over RA-TLS, challenges it with a fresh nonce, and verifies
@@ -47,7 +47,8 @@ platform: only the quote and what you pin yourself are checked.
 
   --host         enclave gateway FQDN (default: resolved from the app)
   --no-challenge use deterministic mode instead of a fresh challenge
-  --att-server   attestation server verify endpoint
+  --att-server   attestation server verify endpoint (https). Your Privasys token
+                 goes only to the default one; another server gets none.
   --mr           the measurement you expect, as the "mr" row prints it:
                    sgx:<mrenclave>              Intel SGX
                    tdx:<mrtd>:<rtmr1>:<rtmr2>   Intel TDX
@@ -137,8 +138,14 @@ platform: only the quote and what you pin yourself are checked.
 				// Which owner-approved policy this app is enforcing, and
 				// whether it is the one its owner last approved.
 				att, ok := apppolicy.FromResult(res)
-				fmt.Fprintln(cmd.OutOrStdout())
-				fmt.Fprintln(cmd.OutOrStdout(), apppolicy.Status(att, ok, storedPolicySeq, storedPolicyDigest))
+				w := cmd.OutOrStdout()
+				fmt.Fprintln(w)
+				fmt.Fprintln(w, apppolicy.Status(att, ok, storedPolicySeq, storedPolicyDigest))
+				if res.Verified && res.AppChecked {
+					output.Success(w, "%s runs in a genuine enclave, and it is the version the platform says", args[0])
+				} else if res.Verified {
+					output.Success(w, "%s is a genuine enclave; which app it runs was not checked", serverName)
+				}
 			}
 			if !res.Verified {
 				// A refusal, whatever the reason says: exit code 1.

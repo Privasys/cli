@@ -100,7 +100,7 @@ type Params struct {
 	ServerName   string // SNI (the workload hostname)
 	Challenge    []byte // nil => deterministic mode
 	AttServerURL string // attestation server verify endpoint (quote verification)
-	AttServerTok string // optional bearer for the attestation server
+	AttServerTok string // required with the Privasys server, sent to no other
 	// Pin, when set, is the app the enclave must be serving (apptarget.Resolve):
 	// the same checks a call makes before it sends anything.
 	Pin *AppPin
@@ -141,8 +141,9 @@ func Verify(ctx context.Context, p Params) (*Result, error) {
 		}
 		expect = &m
 	}
-	if p.AttServerURL == "" {
-		return nil, Refused("no attestation server, so the enclave's quote cannot be verified")
+	qv, err := quoteVerification(p.AttServerURL, p.AttServerTok)
+	if err != nil {
+		return nil, err
 	}
 	if p.Pin != nil {
 		if err := p.Pin.valid(); err != nil {
@@ -178,9 +179,9 @@ func Verify(ctx context.Context, p Params) (*Result, error) {
 	tee := teeOf(client.Evidence())
 	policy := &rc.VerificationPolicy{TEE: tee}
 	if p.Pin != nil {
-		policy = p.Pin.policy(p.AttServerURL, p.AttServerTok)
+		policy = p.Pin.policy(qv)
 	} else {
-		policy.QuoteVerification = &rc.QuoteVerificationConfig{Endpoint: p.AttServerURL, Token: p.AttServerTok}
+		policy.QuoteVerification = qv
 	}
 	policy.AllowedPlatformIDs = p.AllowedPlatformIDs
 

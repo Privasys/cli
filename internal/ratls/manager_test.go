@@ -6,6 +6,7 @@ package ratls
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -63,13 +64,14 @@ func TestManagerGetRefusesWithoutAFullPin(t *testing.T) {
 		"no MRTD":       func(p *ManagerParams) { p.Runtime.MRTD = nil },
 		"short RTMR1":   func(p *ManagerParams) { p.Runtime.RTMR1 = p.Runtime.RTMR1[:10] },
 		"no RTMR2":      func(p *ManagerParams) { p.Runtime.RTMR2 = nil },
-		"no att token":  func(p *ManagerParams) { p.AttServerTok = "" },
+		"no att token":  func(p *ManagerParams) { p.AttServerURL, p.AttServerTok = PrivasysAttServer, "" },
+		"no att server": func(p *ManagerParams) { p.AttServerURL = "" },
 	} {
 		p := validManagerParams()
 		mutate(&p)
 		p.Host = "192.0.2.1" // TEST-NET-1: never dialled
-		if _, err := ManagerGet(context.Background(), p, &bytes.Buffer{}); err == nil {
-			t.Errorf("%s: not refused", name)
+		if _, err := ManagerGet(context.Background(), p, &bytes.Buffer{}); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
