@@ -51,9 +51,9 @@ func newAuthLoginCmd() *cobra.Command {
 			// re-authenticates regardless.
 			if !force {
 				if tok, aerr := auth.AccessToken(ctx, env.Cfg.Issuer); aerr == nil && tok != "" {
-					output.Success(cmd.OutOrStdout(),
-						"Already logged in%s (use --force to re-authenticate)", whom(subjectOf(tok)))
-					return nil
+					sub := subjectOf(tok)
+					return emitDone(cmd, env, map[string]interface{}{"status": "already_logged_in", "subject": sub},
+						"Already logged in%s (use --force to re-authenticate)", whom(sub))
 				}
 			}
 
@@ -62,14 +62,15 @@ func newAuthLoginCmd() *cobra.Command {
 				return err
 			}
 
+			w := cmd.ErrOrStderr()
 			if !noQR && dr.QRPayload != "" {
 				if q, qErr := qrcode.New(dr.QRPayload, qrcode.Low); qErr == nil {
-					fmt.Println(q.ToSmallString(false))
+					fmt.Fprintln(w, q.ToSmallString(false))
 				}
 			}
-			fmt.Printf("Scan the QR with your Privasys Wallet, or open:\n  %s\n  and enter code: %s\n\n",
+			fmt.Fprintf(w, "Scan the QR with your Privasys Wallet, or open:\n  %s\n  and enter code: %s\n\n",
 				dr.VerificationURI, dr.UserCode)
-			fmt.Println("Waiting for approval...")
+			fmt.Fprintln(w, "Waiting for approval...")
 
 			tr, err := auth.PollUntil(ctx, env.Cfg.Issuer, dr.DeviceCode, verifier, dr.Interval, dr.ExpiresIn)
 			if err != nil {
@@ -79,7 +80,9 @@ func newAuthLoginCmd() *cobra.Command {
 				return err
 			}
 			sub := subjectOf(tr.AccessToken)
-			output.Success(cmd.OutOrStdout(), "Logged in%s", whom(sub))
+			if err := emitDone(cmd, env, map[string]interface{}{"status": "logged_in", "subject": sub}, "Logged in%s", whom(sub)); err != nil {
+				return err
+			}
 			hintAgents(cmd)
 			return nil
 		},
@@ -112,7 +115,7 @@ func newAuthBeginCmd() *cobra.Command {
 			})
 			if qr && dr.QRPayload != "" {
 				if q, qErr := qrcode.New(dr.QRPayload, qrcode.Low); qErr == nil {
-					fmt.Println(q.ToSmallString(false))
+					fmt.Fprintln(cmd.ErrOrStderr(), q.ToSmallString(false))
 				}
 			}
 			view := map[string]interface{}{
@@ -173,9 +176,8 @@ func newAuthPollCmd() *cobra.Command {
 				return err
 			}
 			auth.RemovePending()
-			_ = env
-			output.Success(cmd.OutOrStdout(), "Logged in%s", whom(subjectOf(tr.AccessToken)))
-			return nil
+			sub := subjectOf(tr.AccessToken)
+			return emitDone(cmd, env, map[string]interface{}{"status": "logged_in", "subject": sub}, "Logged in%s", whom(sub))
 		},
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, "block until approved instead of polling once")
@@ -218,8 +220,7 @@ func newAuthActivateSACmd() *cobra.Command {
 			if err := auth.Save(cred); err != nil {
 				return err
 			}
-			output.Success(cmd.OutOrStdout(), "Activated service account %s", key.UserID)
-			return nil
+			return emitDone(cmd, env, map[string]interface{}{"status": "logged_in", "subject": key.UserID}, "Activated service account %s", key.UserID)
 		},
 	}
 	cmd.Flags().StringVar(&keyFile, "key-file", "", "path to the service-account key JSON")
@@ -271,8 +272,9 @@ func newAuthWhoamiCmd() *cobra.Command {
 func newAuthPrintTokenCmd() *cobra.Command {
 	var audience string
 	cmd := &cobra.Command{
-		Use:   "print-access-token",
-		Short: "Print a valid access token (auto-refreshes)",
+		Use:         "print-access-token",
+		Annotations: rawOutput,
+		Short:       "Print a valid access token (auto-refreshes)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
 			if err != nil {
@@ -348,8 +350,7 @@ func newAuthLogoutCmd() *cobra.Command {
 			if err := auth.Delete(env.Cfg.Issuer); err != nil {
 				return err
 			}
-			output.Success(cmd.OutOrStdout(), "Logged out")
-			return nil
+			return emitDone(cmd, env, map[string]interface{}{"status": "logged_out"}, "Logged out")
 		},
 	}
 }

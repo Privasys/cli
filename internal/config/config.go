@@ -55,11 +55,19 @@ func (c *Configuration) PlatformAudience() string {
 	if c.Audience != "" {
 		return c.Audience
 	}
-	switch strings.ToLower(strings.TrimRight(c.Endpoint, "/")) {
-	case TestEndpoint, legacyTestEndpoint:
+	if IsTestEndpoint(c.Endpoint) {
 		return TestAudience
 	}
 	return DefaultAudience
+}
+
+// IsTestEndpoint reports whether the endpoint is the Privasys test platform.
+func IsTestEndpoint(endpoint string) bool {
+	switch strings.ToLower(strings.TrimRight(endpoint, "/")) {
+	case TestEndpoint, legacyTestEndpoint:
+		return true
+	}
+	return false
 }
 
 // File is the whole config document.

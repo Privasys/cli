@@ -69,7 +69,7 @@ func (c *Client) ResolveUpgradeTarget(ctx context.Context, appID string) (Deploy
 			if str(e, "id") != host {
 				continue
 			}
-			if code := enclaveLocationCode(e); code != "" {
+			if code := EnclaveLocationCode(e); code != "" {
 				return DeployTarget{Location: code}, nil
 			}
 		}
@@ -107,9 +107,9 @@ func (c *Client) RunningDeploymentAndVersion(ctx context.Context, appID string) 
 	return cur, ver, nil
 }
 
-// enclaveLocationCode is the location code the platform gives a host: its
+// EnclaveLocationCode is the location code the platform gives a host: its
 // cloud region code, else its region.
-func enclaveLocationCode(e map[string]interface{}) string {
+func EnclaveLocationCode(e map[string]interface{}) string {
 	if code := str(e, "cloud_region_code"); code != "" {
 		return code
 	}

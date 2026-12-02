@@ -269,8 +269,9 @@ func appKeyMaterial(out, fromFile string) ([]byte, error) {
 func newAppsKeyBackupPasswordCmd() *cobra.Command {
 	var fromFile string
 	cmd := &cobra.Command{
-		Use:   "backup-password --from-file <key-file>",
-		Short: "Print the backup repository password derived from your app key",
+		Use:         "backup-password --from-file <key-file>",
+		Annotations: rawOutput,
+		Short:       "Print the backup repository password derived from your app key",
 		Long: `Last-resort recovery without Privasys: prints the password of your app's backup
 repository, derived locally from the key you hold:
 

@@ -10,7 +10,6 @@ package cmd
 // enclave's ACME account; switching prints that record when it is missing.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Privasys/cli/internal/api"
+	"github.com/Privasys/cli/internal/output"
 )
 
 func newAppsDomainsCmd() *cobra.Command {
@@ -61,14 +61,40 @@ func newAppsDomainsListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			buf, err := json.MarshalIndent(out, "", "  ")
-			if err != nil {
-				return err
+			if structured(env.Format) {
+				return output.Emit(env.Format, out, nil)
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), string(buf))
-			return nil
+			return showDomains(cmd, env, out)
 		},
 	}
+}
+
+// showDomains is the list for a person: the platform's own name, the app's
+// hostnames, and the CAA record of each one that still needs it for direct mode.
+func showDomains(cmd *cobra.Command, env *Env, out map[string]interface{}) error {
+	rows := [][]string{{output.Str(out, "platform_host"), "live", "platform", ""}}
+	var records []string
+	list, _ := out["domains"].([]interface{})
+	for _, d := range list {
+		m, _ := d.(map[string]interface{})
+		direct, _ := m["direct"].(map[string]interface{})
+		rows = append(rows, []string{output.Str(m, "hostname"), output.Str(m, "status"), output.Str(m, "mode"), output.Ago(output.Str(direct, "not_after"))})
+		if rec := output.Str(direct, "caa_record"); rec != "" && direct["issued"] != true {
+			records = append(records, output.Cell(rec))
+		}
+	}
+	if err := output.Emit(env.Format, nil, func() output.Table {
+		return output.Table{Headers: []string{"HOSTNAME", "STATUS", "MODE", "CERTIFICATE ENDS"}, Rows: rows}
+	}); err != nil {
+		return err
+	}
+	if len(records) > 0 {
+		fmt.Fprintln(cmd.OutOrStdout(), "\nDirect mode needs these CAA records:")
+		for _, r := range records {
+			fmt.Fprintln(cmd.OutOrStdout(), "  "+r)
+		}
+	}
+	return nil
 }
 
 func newAppsDomainsModeCmd() *cobra.Command {
@@ -105,6 +131,9 @@ certificate, and becomes direct once the enclave serves it.`,
 			if err != nil {
 				return domainModeError(cmd, err)
 			}
+			if structured(env.Format) {
+				return output.Emit(env.Format, out, nil)
+			}
 			got, _ := out["mode"].(string)
 			if got == "direct-pending" {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s is direct-pending.\n", host)
@@ -114,8 +143,7 @@ certificate, and becomes direct once the enclave serves it.`,
 				fmt.Fprintf(cmd.OutOrStdout(), "Follow it with: privasys apps domains list %s\n", args[0])
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s is %s\n", host, got)
-			return nil
+			return emitDone(cmd, env, out, "%s is %s", host, got)
 		},
 	}
 }
@@ -136,7 +164,7 @@ func domainModeError(cmd *cobra.Command, err error) error {
 	}
 	if body.CAARecord != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Publish this CAA record, then switch again:")
-		fmt.Fprintln(cmd.ErrOrStderr(), "  "+body.CAARecord)
+		fmt.Fprintln(cmd.ErrOrStderr(), "  "+output.Cell(body.CAARecord))
 	}
 	return errors.New(body.Error)
 }
@@ -163,6 +191,9 @@ func newAppsDomainsAddCmd() *cobra.Command {
 			out, err := client.AddAppDomain(cmd.Context(), appID, host)
 			if err != nil {
 				return domainModeError(cmd, err)
+			}
+			if structured(env.Format) {
+				return output.Emit(env.Format, out, nil)
 			}
 			dns, _ := out["dns"].(map[string]interface{})
 			txtName, _ := dns["txt_name"].(string)
@@ -213,15 +244,14 @@ func newAppsDomainsVerifyCmd() *cobra.Command {
 				return domainModeError(cmd, err)
 			}
 			status, _ := out["status"].(string)
-			if status == "live" {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s is proven and live\n", host)
-				return nil
+			if structured(env.Format) || status == "live" {
+				return emitDone(cmd, env, out, "%s is proven and live", host)
 			}
 			msg, _ := out["error"].(string)
 			if msg == "" {
 				msg = "the TXT record was not found yet; DNS changes can take a few minutes"
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s is %s: %s\n", host, status, msg)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s is %s: %s\n", host, output.Cell(status), output.Cell(msg))
 			return nil
 		},
 	}
@@ -253,9 +283,8 @@ func newAppsDomainsRemoveCmd() *cobra.Command {
 			if err := client.DeleteAppDomain(cmd.Context(), appID, id); err != nil {
 				return domainModeError(cmd, err)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s is released. If it was in the app's signed policy, approve a policy without it:\n", host)
-			fmt.Fprintf(cmd.OutOrStdout(), "  privasys apps policy approve %s --domains <the rest>  (or --clear-domains)\n", args[0])
-			return nil
+			return emitDone(cmd, env, map[string]interface{}{"status": "released", "hostname": host},
+				"%s is released. If it was in the app's signed policy, approve a policy without it:\n  privasys apps policy approve %s --domains <the rest>  (or --clear-domains)", host, args[0])
 		},
 	}
 }
@@ -283,5 +312,5 @@ func claimIDFrom(list map[string]interface{}, host string) (string, error) {
 			}
 		}
 	}
-	return "", fmt.Errorf("the app has no claim on %s (see privasys apps domains list)", host)
+	return "", notFoundf("the app has no claim on %s (see privasys apps domains list)", host)
 }

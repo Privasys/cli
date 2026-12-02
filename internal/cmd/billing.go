@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -13,7 +14,7 @@ import (
 
 // creditsToGBP converts credits to pounds (1,000,000 credits = £1).
 func creditsToGBP(credits float64) string {
-	return fmt.Sprintf("£%.2f", credits/1_000_000)
+	return output.Money(credits)
 }
 
 func newBillingCmd() *cobra.Command {
@@ -62,9 +63,9 @@ func newBillingBalanceCmd() *cobra.Command {
 				return output.Table{
 					Headers: []string{"FIELD", "VALUE"},
 					Rows: [][]string{
-						{"balance (credits)", fmt.Sprintf("%.0f", bal)},
-						{"balance (GBP)", creditsToGBP(bal)},
-						{"frozen", output.Str(res.Data, "frozen")},
+						{"balance", creditsToGBP(bal)},
+						{"credits", output.Number(bal)},
+						{"frozen", output.YesNo(res.Data["frozen"] == true)},
 					},
 				}
 			})
@@ -102,14 +103,17 @@ func newBillingUsageCmd() *cobra.Command {
 							continue
 						}
 						rows = append(rows, []string{
-							output.Str(rm, "resource"),
-							output.Str(rm, "quantity"),
-							output.Str(rm, "calls"),
-							fmt.Sprintf("%.0f (%s)", numField(rm, "credits"), creditsToGBP(numField(rm, "credits"))),
+							resourceName(output.Str(rm, "resource")),
+							creditsToGBP(numField(rm, "credits")),
+							output.Number(numField(rm, "quantity")),
+							output.Number(numField(rm, "calls")),
 						})
 					}
 				}
-				return output.Table{Headers: []string{"RESOURCE", "QUANTITY", "CALLS", "CREDITS (GBP)"}, Rows: rows}
+				if len(rows) > 0 {
+					rows = append(rows, []string{"total", creditsToGBP(numField(res.Data, "total_credits")), "", ""})
+				}
+				return output.Table{Headers: []string{"RESOURCE", "COST", "QUANTITY", "CALLS"}, Rows: rows}
 			})
 		},
 	}
@@ -147,12 +151,12 @@ func newBillingLedgerCmd() *cobra.Command {
 							continue
 						}
 						rows = append(rows, []string{
-							output.Str(em, "ts"), output.Str(em, "kind"),
-							output.Str(em, "credits"), output.Str(em, "reason"),
+							output.When(output.Str(em, "ts")), output.Str(em, "kind"),
+							creditsToGBP(numField(em, "credits")), strings.ReplaceAll(output.Str(em, "reason"), "_", " "),
 						})
 					}
 				}
-				return output.Table{Headers: []string{"TIME", "KIND", "CREDITS", "REASON"}, Rows: rows}
+				return output.Table{Headers: []string{"TIME", "KIND", "AMOUNT", "REASON"}, Rows: rows}
 			})
 		},
 	}
@@ -184,7 +188,7 @@ func newBillingStatusCmd() *cobra.Command {
 						{"enabled", output.Str(sub, "enabled")},
 						{"status", output.Str(sub, "subscription_status")},
 						{"active", output.Str(sub, "active")},
-						{"period_end", output.Str(sub, "current_period_end")},
+						{"period_end", output.When(output.Str(sub, "current_period_end"))},
 						{"cancel_at_period_end", output.Str(sub, "cancel_at_period_end")},
 					},
 				}
@@ -254,11 +258,26 @@ func emitURL(env *Env, url string, enabled, noBrowser bool, prompt string) error
 	if env.Format == "json" || env.Format == "yaml" {
 		return output.Emit(env.Format, map[string]string{"url": url}, nil)
 	}
-	fmt.Printf("%s\n  %s\n", prompt, url)
+	fmt.Printf("%s\n  %s\n", prompt, output.Cell(url))
 	if !noBrowser && !env.NoInput {
 		_ = openURL(url)
 	}
 	return nil
+}
+
+// resourceName is a metered resource as a person reads it: the meter's name,
+// and what it was measured on in brackets.
+func resourceName(r string) string {
+	for _, m := range [][2]string{
+		{"container_minute_", "container minutes"},
+		{"backup_storage_gb_hour_", "backup storage, GB-hours"},
+		{"storage_gb_hour_", "storage, GB-hours"},
+	} {
+		if rest, ok := strings.CutPrefix(r, m[0]); ok {
+			return m[1] + " (" + strings.ReplaceAll(rest, "_", " ") + ")"
+		}
+	}
+	return strings.ReplaceAll(r, "_", " ")
 }
 
 func numField(m map[string]interface{}, key string) float64 {

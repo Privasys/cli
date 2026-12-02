@@ -125,10 +125,7 @@ billing. A live app's backups are deleted with the app ('apps delete
 			if err := client.DeleteBackupSet(cmd.Context(), args[0]); err != nil {
 				return err
 			}
-			if !env.Quiet {
-				output.Success(cmd.ErrOrStderr(), "Backups deleted")
-			}
-			return nil
+			return emitDone(cmd, env, map[string]interface{}{"status": "deleted", "app_id": args[0]}, "Backups deleted")
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "delete without an interactive confirmation")

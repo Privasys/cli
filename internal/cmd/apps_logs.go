@@ -30,8 +30,9 @@ func newAppsLogsCmd() *cobra.Command {
 	var stream string
 	var tail int
 	cmd := &cobra.Command{
-		Use:   "logs <app>",
-		Short: "Read an app's captured logs, from its enclave (owner only)",
+		Use:         "logs <app>",
+		Annotations: rawOutput,
+		Short:       "Read an app's captured logs, from its enclave (owner only)",
 		Long: `Reads an app's captured container output straight from the enclave that runs it.
 
 The CLI connects to the enclave's manager over RA-TLS and checks its attestation
@@ -63,6 +64,9 @@ them.`,
 			if err != nil {
 				return err
 			}
+			if t := appType(app); t != "" && t != "container" {
+				return usagef("%s is a %s app, and only container apps have logs", output.Str(app, "name"), t)
+			}
 			deps, err := client.ListDeployments(ctx, appID)
 			if err != nil {
 				return err
@@ -88,6 +92,7 @@ them.`,
 			if tail > 0 {
 				q.Set("tail_bytes", strconv.Itoa(tail))
 			}
+			out, done := output.ForTerminal(os.Stdout)
 			answer, err := ratls.ManagerGet(ctx, ratls.ManagerParams{
 				Host: where.dial, Port: where.port, ServerName: where.manager, EnclaveID: where.enclaveID,
 				Runtime:      where.runtime,
@@ -95,7 +100,8 @@ them.`,
 				Path:     "/api/v1/containers/" + url.PathEscape(where.container) + "/logs?" + q.Encode(),
 				Bearer:   bearer,
 				MaxBytes: maxLogTail,
-			}, os.Stdout)
+			}, out)
+			done()
 			if err != nil {
 				return err
 			}

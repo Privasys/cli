@@ -201,7 +201,11 @@ func newAppsOwnersCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				res, err := client.ListAppOwners(cmd.Context(), args[0])
+				appID, err := resolveAppID(cmd.Context(), client, args[0])
+				if err != nil {
+					return err
+				}
+				res, err := client.ListAppOwners(cmd.Context(), appID)
 				if err != nil {
 					return err
 				}
@@ -222,7 +226,11 @@ func newAppsOwnersCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				res, err := client.RemoveAppOwner(cmd.Context(), args[0], args[1])
+				appID, err := resolveAppID(cmd.Context(), client, args[0])
+				if err != nil {
+					return err
+				}
+				res, err := client.RemoveAppOwner(cmd.Context(), appID, args[1])
 				if err != nil {
 					return err
 				}
@@ -252,7 +260,11 @@ func newAppsOwnersAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := client.AddAppOwner(cmd.Context(), args[0], owner)
+			appID, err := resolveAppID(cmd.Context(), client, args[0])
+			if err != nil {
+				return err
+			}
+			res, err := client.AddAppOwner(cmd.Context(), appID, owner)
 			if err != nil {
 				return err
 			}
@@ -272,13 +284,10 @@ func ownersTable(res map[string]interface{}) output.Table {
 			if !ok {
 				continue
 			}
-			rows = append(rows, []string{
-				output.Str(om, "sub"), output.Str(om, "email"),
-				output.Str(om, "name"), output.Str(om, "role"),
-			})
+			rows = append(rows, []string{output.Str(om, "name"), output.Str(om, "email"), output.Ago(output.Str(om, "added_at")), output.Str(om, "sub")})
 		}
 	}
-	return output.Table{Headers: []string{"SUB", "EMAIL", "NAME", "ROLE"}, Rows: rows}
+	return output.Table{Headers: []string{"NAME", "EMAIL", "ADDED", "SUBJECT"}, Rows: rows}
 }
 
 func membersTable(res map[string]interface{}) output.Table {

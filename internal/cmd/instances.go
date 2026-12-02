@@ -67,7 +67,7 @@ func newInstancesCreateCmd() *cobra.Command {
 			return output.Emit(env.Format, res, func() output.Table {
 				inst, _ := res["instance"].(map[string]interface{})
 				if msg := output.Str(res, "message"); msg != "" && !env.Quiet {
-					fmt.Fprintln(cmd.OutOrStdout(), msg)
+					fmt.Fprintln(cmd.ErrOrStderr(), output.Clean(msg))
 				}
 				return instanceTable([]map[string]interface{}{inst})
 			})
@@ -141,7 +141,9 @@ func newInstancesStopCmd() *cobra.Command {
 		Use:   "stop <instance>",
 		Short: "Stop the instance VM (compute billing stops; data retained)",
 		Args:  cobra.ExactArgs(1),
-		RunE:  instanceActionRunE(func(c *api.Client, ctx context.Context, id string) (map[string]interface{}, error) { return c.StopInstance(ctx, id) }),
+		RunE: instanceActionRunE(func(c *api.Client, ctx context.Context, id string) (map[string]interface{}, error) {
+			return c.StopInstance(ctx, id)
+		}),
 	}
 }
 
@@ -150,7 +152,9 @@ func newInstancesStartCmd() *cobra.Command {
 		Use:   "start <instance>",
 		Short: "Start a stopped instance (it re-registers on boot)",
 		Args:  cobra.ExactArgs(1),
-		RunE:  instanceActionRunE(func(c *api.Client, ctx context.Context, id string) (map[string]interface{}, error) { return c.StartInstance(ctx, id) }),
+		RunE: instanceActionRunE(func(c *api.Client, ctx context.Context, id string) (map[string]interface{}, error) {
+			return c.StartInstance(ctx, id)
+		}),
 	}
 }
 
@@ -245,7 +249,7 @@ func resolveInstanceID(ctx context.Context, client *api.Client, ref string) (str
 		}
 	}
 	if match == "" {
-		return "", fmt.Errorf("no instance %q found", ref)
+		return "", notFoundf("no instance %q", ref)
 	}
 	return match, nil
 }

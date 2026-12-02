@@ -75,12 +75,7 @@ func newAppsPolicyShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			buf, err := json.MarshalIndent(out, "", "  ")
-			if err != nil {
-				return err
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), string(buf))
-			return nil
+			return output.Emit(env.Format, out, func() output.Table { return policyTable(out) })
 		},
 	}
 }
@@ -207,14 +202,19 @@ domains, clear_domains and fresh.
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), fmt.Sprintf("policy approved and uploaded (seq %d)", policy.seq))
-			if delivered, ok := out["delivered"].(bool); ok && !delivered {
-				fmt.Fprintln(cmd.OutOrStdout(), "not delivered to a running app yet; it applies on the next deploy")
+			result := map[string]interface{}{"status": "approved", "id": appID, "seq": policy.seq, "digest": digest}
+			note := ""
+			if delivered, ok := out["delivered"].(bool); ok {
+				result["delivered"] = delivered
+				if !delivered {
+					note = "; not delivered to a running app yet, it applies on the next deploy"
+				}
 			}
 			if msg, ok := out["delivery_error"].(string); ok && msg != "" {
-				fmt.Fprintln(cmd.ErrOrStderr(), "delivery failed: "+msg)
+				result["delivery_error"] = msg
+				fmt.Fprintln(cmd.ErrOrStderr(), "delivery failed: "+output.Cell(msg))
 			}
-			return nil
+			return emitDone(cmd, env, result, "Policy approved and uploaded (seq %d)%s", policy.seq, note)
 		},
 	}
 	cmd.Flags().Uint64Var(&seq, "seq", 0, "sequence number (default: stored + 1)")
@@ -448,7 +448,61 @@ func runPolicyApprovals(cmd *cobra.Command, env *Env, client *api.Client, change
 		Open: secrets.OpenBrowser,
 		Out:  cmd.ErrOrStderr(),
 	}
-	return run.Run(ctx)
+	if err := run.Run(ctx); err != nil {
+		return err
+	}
+	names := make([]string, 0, len(changes))
+	for _, c := range changes {
+		names = append(names, c.App)
+	}
+	status, done := "approved", "Approved"
+	if dryRun {
+		status, done = "dry_run", "Dry run, nothing was approved"
+	}
+	return emitDone(cmd, env, map[string]interface{}{"status": status, "apps": names}, "%s: %s", done, strings.Join(names, ", "))
+}
+
+// policyTable is the policy the platform holds, for a person. The document
+// itself is in --format json.
+func policyTable(p map[string]interface{}) output.Table {
+	doc, _ := p["document"].(map[string]interface{})
+	entries := func(k string) string {
+		m, _ := doc[k].(map[string]interface{})
+		list, _ := m["entries"].([]interface{})
+		if m == nil {
+			return "not in the policy"
+		}
+		return fmt.Sprint(len(list))
+	}
+	words := func(k string) string {
+		list, _ := doc[k].([]interface{})
+		out := make([]string, 0, len(list))
+		for _, v := range list {
+			out = append(out, fmt.Sprint(v))
+		}
+		if len(out) == 0 {
+			return "not in the policy"
+		}
+		return strings.Join(out, ", ")
+	}
+	rows := [][]string{
+		{"app", output.Str(p, "app")},
+		{"seq", output.Str(p, "seq")},
+		{"updated", output.When(output.Str(p, "updated_at"))},
+		{"owners", words("owners")},
+		{"dependencies", entries("dependencies")},
+		{"allowed callers", entries("allowed_callers")},
+		{"domains", words("domains")},
+	}
+	// It says only whether the platform could hand the policy to the enclave
+	// last time, not which policy the enclave enforces: that is apps attest.
+	if d := output.Str(p, "last_delivery"); d != "" {
+		rows = append(rows, []string{"last delivery", d})
+	}
+	if since := output.Str(p, "delivery_failed_since"); since != "" {
+		rows = append(rows, []string{"delivery failing since", output.When(since)}, []string{"delivery error", strings.TrimSpace(output.Str(p, "delivery_error"))})
+	}
+	return output.Table{Headers: []string{"FIELD", "VALUE"}, Rows: rows}
 }
 
 func preparePolicy(ctx context.Context, client *api.Client, appID string, change policyChange) ([]*approvalOp, error) {

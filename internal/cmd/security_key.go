@@ -94,8 +94,9 @@ func newVaultCredentialCmd() *cobra.Command {
 func newVaultCredentialRegisterCmd() *cobra.Command {
 	var label, name string
 	cmd := &cobra.Command{
-		Use:   "register [--label <text>]",
-		Short: "Register a security key for vault approvals and print it",
+		Use:         "register [--label <text>]",
+		Annotations: rawOutput,
+		Short:       "Register a security key for vault approvals and print it",
 		Long: `Makes a new credential on a security key (on Windows, also Windows Hello), for the relying
 party privasys-vault:, which no website can use. The key asks for its PIN or
 fingerprint. Prints the credential as a policy principal: give it to
@@ -317,7 +318,10 @@ hardware key).`,
 			if err := dec.Decode(&req); err != nil {
 				return fmt.Errorf("the request: %w", err)
 			}
-			return approveRequest(cmd, env, req, out)
+			if err := approveRequest(cmd, env, req, out); err != nil {
+				return err
+			}
+			return emitDone(cmd, env, map[string]interface{}{"status": "approved", "proof_file": out}, "Proof written to %s", out)
 		},
 	}
 	cmd.Flags().StringVar(&out, "out", "", "where to write the proof (a new file)")

@@ -43,8 +43,9 @@ func newDevRunCmd() *cobra.Command {
 		roles        []string
 	)
 	cmd := &cobra.Command{
-		Use:   "run",
-		Short: "Serve a local app as the platform's runtime would",
+		Use:         "run",
+		Annotations: rawOutput,
+		Short:       "Serve a local app as the platform's runtime would",
 		Long: `Serves your app, running on this machine, behind the same edge rules the
 enclave runtime applies on the platform, so you do not build your own proxy
 or security layer for local development. It reads your privasys.json and:

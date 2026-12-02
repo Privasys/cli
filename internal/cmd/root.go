@@ -6,15 +6,13 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"os"
-	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/config"
-	"github.com/Privasys/cli/internal/ratls"
 )
 
 // Build version, injected via -ldflags at release time.
@@ -42,18 +40,27 @@ func NewRoot() *cobra.Command {
 		Long:          "privasys is the command-line interface to the Privasys confidential-computing platform: authenticate with the wallet, deploy apps, manage teams and billing, and verify attestation. Designed for developers, CI, and AI agents.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		// A format nobody can produce is refused for every command, also for
+		// those that never format anything.
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			_, err := flagFormat(cmd)
+			return err
+		},
 		// `privasys --version` prints the same version as `privasys version`.
 		Version: Version,
 	}
 	root.SetVersionTemplate("privasys {{.Version}}\n")
 
 	root.PersistentFlags().String("format", "", "output format: table|json|yaml")
+	root.PersistentFlags().Bool("json", false, "short for --format json")
 	root.PersistentFlags().String("endpoint", "", "platform API base URL (custom environment; overrides --test)")
 	root.PersistentFlags().Bool("test", false, "use the Privasys test/dev environment (default is production)")
 	root.PersistentFlags().String("issuer", "", "identity provider issuer URL")
 	root.PersistentFlags().String("account", "", "account id to act on")
 	root.PersistentFlags().Bool("no-input", false, "never prompt; fail instead")
 	root.PersistentFlags().BoolP("quiet", "q", false, "suppress non-essential output")
+
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usagef("%v", err) })
 
 	root.AddCommand(
 		newAuthCmd(),
@@ -84,39 +91,21 @@ func NewRoot() *cobra.Command {
 // Execute runs the CLI.
 func Execute() {
 	installUserAgent()
-	if err := NewRoot().ExecuteContext(withPollBearers(context.Background())); err != nil {
-		// Cobra already printed nothing (SilenceErrors); print to stderr.
-		os.Stderr.WriteString("error: " + err.Error() + "\n")
+	root := NewRoot()
+	err := checkSubcommand(root, os.Args[1:])
+	cmd := root
+	if err == nil {
+		cmd, err = root.ExecuteContextC(withPollBearers(context.Background()))
+	}
+	if err != nil {
+		// Cobra printed nothing (SilenceErrors).
+		writeError(os.Stderr, askedFormat(cmd), err)
 		os.Exit(exitCode(err))
 	}
 }
 
-// exitCode maps an error to a stable process exit code so scripts and agents
-// can branch on the failure class.
-//
-//	1 generic   3 not authenticated   4 not authorized   5 not found
-//
-// A refusal to send to an enclave that could not be verified is generic (1),
-// whatever its message quotes (it may say an OID was "not found").
-func exitCode(err error) int {
-	if errors.Is(err, ratls.ErrRefused) {
-		return 1
-	}
-	if errors.Is(err, auth.ErrNotLoggedIn) {
-		return 3
-	}
-	s := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(s, "not authenticated"):
-		return 3
-	case strings.Contains(s, "not authorized"):
-		return 4
-	case strings.Contains(s, "404") || strings.Contains(s, "not found"):
-		return 5
-	default:
-		return 1
-	}
-}
+// noteOnce keeps the platform note to one line per run.
+var noteOnce sync.Once
 
 // stdoutIsTTY reports whether stdout is an interactive terminal.
 func stdoutIsTTY() bool {
@@ -153,18 +142,26 @@ func loadEnv(cmd *cobra.Command) (*Env, error) {
 	// unless the configuration names one.
 	auth.SetPlatformAudience(cfg.PlatformAudience())
 	setRunIssuer(cfg.Issuer)
-	format := cfg.Format
-	if v, _ := cmd.Flags().GetString("format"); v != "" {
-		format = v
+	format, err := flagFormat(cmd)
+	if err != nil {
+		return nil, err
 	}
 	// Agent-friendly default: when the format wasn't explicitly chosen and the
 	// (human) table format would apply, emit JSON when stdout is piped.
-	formatExplicit := cmd.Flags().Changed("format") || os.Getenv("PRIVASYS_FORMAT") != ""
+	formatExplicit := format != "" || os.Getenv("PRIVASYS_FORMAT") != ""
+	if format == "" {
+		format = cfg.Format
+		if err := checkFormat("the configured format", format); err != nil {
+			return nil, err
+		}
+	}
 	if !formatExplicit && format == "table" && !stdoutIsTTY() {
 		format = "json"
 	}
 	noInput, _ := cmd.Flags().GetBool("no-input")
 	quiet, _ := cmd.Flags().GetBool("quiet")
 
-	return &Env{File: f, Cfg: cfg, Format: format, NoInput: noInput, Quiet: quiet}, nil
+	env := &Env{File: f, Cfg: cfg, Format: format, NoInput: noInput, Quiet: quiet}
+	noteOnce.Do(func() { platformNote(env) })
+	return env, nil
 }

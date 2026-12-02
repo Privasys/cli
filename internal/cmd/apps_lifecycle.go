@@ -169,13 +169,13 @@ func newAppsSizesCmd() *cobra.Command {
 						fmt.Sprintf("%d GB", int64(numField(s, "ram_gb"))),
 						fmt.Sprintf("%d GB", int64(numField(s, "storage_gb"))),
 						// The meter tick: charged per started hour (decision 2026-07-13).
-						fmt.Sprintf("%d", int64(perHour)),
+						output.Money(perHour),
 						// 720h = the price book's published month (Micro £43.20/mo).
-						fmt.Sprintf("£%.2f", perHour*720/1_000_000),
+						output.Money(perHour * 720),
 					})
 				}
 				return output.Table{
-					Headers: []string{"SLUG", "SIZE", "VCPU", "RAM", "STORAGE", "CREDITS/HOUR", "~/MONTH"},
+					Headers: []string{"SLUG", "SIZE", "VCPU", "RAM", "STORAGE", "PER HOUR", "PER MONTH (720 H)"},
 					Rows:    rows,
 				}
 			})
@@ -349,7 +349,7 @@ func newAppsDeleteCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if !force && !env.NoInput {
+			if !force {
 				extra := ""
 				if withVolume {
 					extra += " Its encrypted volume will be DESTROYED with it."
@@ -357,8 +357,7 @@ func newAppsDeleteCmd() *cobra.Command {
 				if withBackups {
 					extra += " Its backups will be DESTROYED with it."
 				}
-				fmt.Fprintf(os.Stderr, "Delete app %s?%s Re-run with --force to confirm.\n", args[0], extra)
-				return fmt.Errorf("confirmation required")
+				return usagef("this deletes app %s.%s Nothing was deleted: run it again with --force to confirm", args[0], extra)
 			}
 			client, err := apiClient(cmd, env)
 			if err != nil {
@@ -376,8 +375,7 @@ func newAppsDeleteCmd() *cobra.Command {
 			if msg == "" {
 				msg = "app deleted"
 			}
-			output.Success(cmd.OutOrStdout(), "Deleted: %s", msg)
-			return nil
+			return emitDone(cmd, env, map[string]interface{}{"status": "deleted", "id": appID, "message": msg}, "Deleted: %s", msg)
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "delete without confirmation")
@@ -460,34 +458,7 @@ func runWasmUpload(cmd *cobra.Command, appRef, path string, asVersion bool, vers
 func newAppsVersionsCmd() *cobra.Command {
 	c := &cobra.Command{Use: "versions", Short: "Manage app versions"}
 	c.AddCommand(
-		&cobra.Command{
-			Use:   "list <app-id>",
-			Short: "List versions",
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				env, err := loadEnv(cmd)
-				if err != nil {
-					return err
-				}
-				client, err := apiClient(cmd, env)
-				if err != nil {
-					return err
-				}
-				vs, err := client.ListVersions(cmd.Context(), args[0])
-				if err != nil {
-					return err
-				}
-				return output.Emit(env.Format, vs, func() output.Table {
-					rows := make([][]string, 0, len(vs))
-					for _, v := range vs {
-						rows = append(rows, []string{
-							versionLabel(v), output.Str(v, "id"), output.Str(v, "status"),
-						})
-					}
-					return output.Table{Headers: []string{"VERSION", "ID", "STATUS"}, Rows: rows}
-				})
-			},
-		},
+		newAppsVersionsListCmd(),
 		newVersionsCreateCmd(),
 		newVersionsUploadCmd(),
 		newVersionsStageCmd(),
@@ -2058,42 +2029,6 @@ func watchDeployment(cmd *cobra.Command, client *api.Client, env *Env, appID, de
 	}
 }
 
-func newAppsDeploymentsCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "deployments <app-id>",
-		Short: "List an app's deployments",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			env, err := loadEnv(cmd)
-			if err != nil {
-				return err
-			}
-			client, err := apiClient(cmd, env)
-			if err != nil {
-				return err
-			}
-			appID, err := resolveAppID(cmd.Context(), client, args[0])
-			if err != nil {
-				return err
-			}
-			deps, err := client.ListDeployments(cmd.Context(), appID)
-			if err != nil {
-				return err
-			}
-			return output.Emit(env.Format, deps, func() output.Table {
-				rows := make([][]string, 0, len(deps))
-				for _, d := range deps {
-					rows = append(rows, []string{
-						output.Str(d, "id"), output.Str(d, "status"),
-						output.Str(d, "container_state"), output.Str(d, "enclave_host"),
-					})
-				}
-				return output.Table{Headers: []string{"ID", "STATUS", "CONTAINER", "ENCLAVE"}, Rows: rows}
-			})
-		},
-	}
-}
-
 func newAppsStopCmd() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
@@ -2109,7 +2044,11 @@ func newAppsStopCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			dep, err := client.StopDeployment(cmd.Context(), args[0], args[1], force)
+			appID, err := resolveAppID(cmd.Context(), client, args[0])
+			if err != nil {
+				return err
+			}
+			dep, err := client.StopDeployment(cmd.Context(), appID, args[1], force)
 			if err != nil {
 				return err
 			}
@@ -2136,7 +2075,11 @@ func newAppsAPICmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			schema, err := client.Schema(cmd.Context(), args[0])
+			appID, err := resolveAppID(cmd.Context(), client, args[0])
+			if err != nil {
+				return err
+			}
+			schema, err := client.Schema(cmd.Context(), appID)
 			if err != nil {
 				return err
 			}
@@ -2208,8 +2151,9 @@ func newAppsCallCmd() *cobra.Command {
 	var headers []string
 	var noChallenge, doAttest bool
 	cmd := &cobra.Command{
-		Use:   "call <app-id> <function>",
-		Short: "Call an app function directly over RA-TLS (verifies the enclave first)",
+		Use:         "call <app> <function>",
+		Annotations: rawOutput,
+		Short:       "Call an app function directly over RA-TLS (verifies the enclave first)",
 		Long: `Calls an app function by connecting to its enclave over RA-TLS, verifying the
 attestation, and sending the request directly — the control plane is never in
 the data path. Your token is presented to the app for its own auth. The
@@ -2316,11 +2260,13 @@ sent.
 				extra[k] = append(extra[k], strings.TrimSpace(v))
 			}
 
+			out, done := output.ForTerminal(os.Stdout)
 			status, err := ratls.Call(ctx, ratls.CallParams{
 				Host: serverName, ServerName: serverName, AppName: appName, AppType: aType,
 				Function: args[1], Path: path, Method: httpMethod, Body: body, AppToken: appTok, Headers: extra,
 				Challenge: nonce, AttServerURL: attURL, AttServerTok: attTok, Pin: pin,
-			}, os.Stdout)
+			}, out)
+			done()
 			if err != nil {
 				return err
 			}
@@ -2390,19 +2336,25 @@ func newAppsBuildsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			builds, err := client.ListBuilds(cmd.Context(), args[0])
+			appID, err := resolveAppID(cmd.Context(), client, args[0])
+			if err != nil {
+				return err
+			}
+			builds, err := client.ListBuilds(cmd.Context(), appID)
 			if err != nil {
 				return err
 			}
 			return output.Emit(env.Format, builds, func() output.Table {
 				rows := make([][]string, 0, len(builds))
 				for _, b := range builds {
-					rows = append(rows, []string{
-						output.Str(b, "id"), output.Str(b, "status"),
-						output.Str(b, "github_commit"), output.Str(b, "run_url"),
-					})
+					source := "git:" + shortHash(output.Str(b, "github_commit"))
+					if output.Str(b, "github_commit") == "" {
+						source = "wasm:" + shortHash(output.Str(b, "wasm_hash"))
+					}
+					rows = append(rows, []string{output.Str(b, "status"), output.Ago(output.Str(b, "created_at")),
+						strings.TrimRight(source, ":"), output.Str(b, "run_url"), output.Str(b, "id")})
 				}
-				return output.Table{Headers: []string{"ID", "STATUS", "COMMIT", "RUN"}, Rows: rows}
+				return output.Table{Headers: []string{"STATUS", "CREATED", "SOURCE", "RUN", "ID"}, Rows: rows}
 			})
 		},
 	}
@@ -2531,8 +2483,7 @@ field count.
 			if e := rpcResultError(res); e != "" {
 				return fmt.Errorf("configure failed: %s", e)
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "configured (freeze gate lifted)")
-			return nil
+			return emitDone(cmd, env, map[string]interface{}{"status": "configured", "id": appID}, "Configured: the app now serves requests")
 		},
 	}
 	cmd.Flags().StringArrayVar(&set, "set", nil, "config value key=value (repeatable)")
@@ -2590,11 +2541,10 @@ dependency that does not match.
 				return err
 			}
 			if clear {
-				fmt.Fprintln(cmd.OutOrStdout(), "dependencies cleared")
-			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "dependencies updated (sealed on next handshake / deploy)")
+				return emitDone(cmd, env, map[string]interface{}{"status": "cleared", "id": appID}, "Dependencies cleared")
 			}
-			return nil
+			return emitDone(cmd, env, map[string]interface{}{"status": "updated", "id": appID, "applies": "next handshake or deploy"},
+				"Dependencies updated (sealed on the next handshake or deploy)")
 		},
 	}
 	cmd.Flags().StringVar(&data, "data", "", "dependency-set JSON (or @file)")
@@ -2682,15 +2632,14 @@ Two shapes, which combine:
 			if _, err := client.SetAllowedCallers(ctx, appID, callers); err != nil {
 				return err
 			}
+			result := map[string]interface{}{"status": "updated", "id": appID, "any_attested": anyAttested, "applies": "next deploy"}
 			switch {
 			case clear:
-				fmt.Fprintln(cmd.OutOrStdout(), "allowed callers cleared (ingress server-auth only)")
+				return emitDone(cmd, env, map[string]interface{}{"status": "cleared", "id": appID}, "Allowed callers cleared (ingress server-auth only)")
 			case anyAttested:
-				fmt.Fprintln(cmd.OutOrStdout(), "allowed callers updated: any attested app from the listed platforms (applied on next deploy)")
-			default:
-				fmt.Fprintln(cmd.OutOrStdout(), "allowed callers updated (applied on next deploy)")
+				return emitDone(cmd, env, result, "Allowed callers updated: any attested app from the listed platforms (applied on the next deploy)")
 			}
-			return nil
+			return emitDone(cmd, env, result, "Allowed callers updated (applied on the next deploy)")
 		},
 	}
 	cmd.Flags().StringVar(&data, "data", "", "allowed-caller JSON (or @file)")
@@ -2778,7 +2727,7 @@ a terminal state.
 			}
 			fn := functionByName(schema, args[1])
 			if fn == nil {
-				return fmt.Errorf("no such function %q (see `app schema`)", args[1])
+				return fmt.Errorf("no such function %q (see `privasys apps api`)", args[1])
 			}
 			body, err := buildToolBody(arg, data)
 			if err != nil {
@@ -2791,12 +2740,14 @@ a terminal state.
 			if e := rpcResultError(res); e != "" {
 				return fmt.Errorf("action failed: %s", e)
 			}
-			out := cmd.OutOrStdout()
+			// Progress goes to stderr; stdout carries the outcome.
+			out := cmd.ErrOrStderr()
+			tty := output.IsTTY(out)
 			prog := progressSpec(fn)
 			if prog == nil {
-				fmt.Fprintln(out, "done")
-				return nil
+				return emitDone(cmd, env, map[string]interface{}{"status": "done", "action": args[1], "result": unwrapRpcResult(res)}, "%s: done", args[1])
 			}
+			last := ""
 			for i := 0; i < 600; i++ {
 				time.Sleep(2 * time.Second)
 				st, err := callAppDirect(ctx, env, client, appID, prog.tool, map[string]interface{}{})
@@ -2804,18 +2755,29 @@ a terminal state.
 					return err
 				}
 				stu := unwrapRpcResult(st)
-				state := output.Str(stu, prog.stateField)
+				// The app's own words: one clean line.
+				state := output.Cell(output.Str(stu, prog.stateField))
 				msg := ""
 				if prog.messageField != "" {
-					msg = output.Str(stu, prog.messageField)
+					msg = output.Cell(output.Str(stu, prog.messageField))
 				}
-				fmt.Fprintf(out, "\r%-10s %-50s", state, msg)
+				if line := strings.TrimSpace(state + "  " + msg); line != last && !env.Quiet {
+					if tty {
+						fmt.Fprintf(out, "\r\033[K%s", line)
+					} else {
+						fmt.Fprintln(out, line)
+					}
+					last = line
+				}
+				finished := contains(prog.success, state) || contains(prog.failure, state)
+				if finished && tty && last != "" {
+					fmt.Fprintln(out)
+				}
 				if contains(prog.success, state) {
-					fmt.Fprintf(out, "\n")
-					return nil
+					return emitDone(cmd, env, map[string]interface{}{"status": "done", "action": args[1], "state": state, "message": msg}, "%s: %s", args[1], state)
 				}
 				if contains(prog.failure, state) {
-					return fmt.Errorf("\naction failed: %s", msg)
+					return fmt.Errorf("action failed: %s", msg)
 				}
 			}
 			return fmt.Errorf("action did not finish in time")

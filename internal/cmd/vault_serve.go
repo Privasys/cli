@@ -35,8 +35,9 @@ import (
 func newVaultServeCmd() *cobra.Command {
 	var addr, vaultID string
 	cmd := &cobra.Command{
-		Use:   "serve",
-		Short: "Run a local Azure Key Vault-shaped REST proxy for a vault (the vHSM, standard skin)",
+		Use:         "serve",
+		Annotations: rawOutput,
+		Short:       "Run a local Azure Key Vault-shaped REST proxy for a vault (the vHSM, standard skin)",
 		Long: `Starts a local HTTP server exposing an Azure Key Vault-shaped REST API for one
 vault. Point a tool or SDK at it; the proxy translates to the attested vault over
 RA-TLS. The data plane stays direct (this process is the client) — the platform

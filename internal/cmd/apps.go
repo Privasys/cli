@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -37,7 +36,7 @@ func resolveAppID(ctx context.Context, client *api.Client, ref string) (string, 
 		}
 	}
 	if match == "" {
-		return "", fmt.Errorf("no app named %q (see `privasys apps list`)", ref)
+		return "", notFoundf("no app named %q (see `privasys apps list`)", ref)
 	}
 	return match, nil
 }
@@ -119,81 +118,6 @@ func apiClient(cmd *cobra.Command, env *Env) (*api.Client, error) {
 	return c, nil
 }
 
-func newAppsListCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List your apps",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			env, err := loadEnv(cmd)
-			if err != nil {
-				return err
-			}
-			client, err := apiClient(cmd, env)
-			if err != nil {
-				return err
-			}
-			apps, err := client.ListApps(cmd.Context())
-			if err != nil {
-				return err
-			}
-			return output.Emit(env.Format, apps, func() output.Table {
-				rows := make([][]string, 0, len(apps))
-				for _, a := range apps {
-					rows = append(rows, []string{
-						output.Str(a, "name"),
-						output.Str(a, "id"),
-						appType(a),
-						output.Str(a, "status"),
-					})
-				}
-				return output.Table{Headers: []string{"NAME", "ID", "TYPE", "STATUS"}, Rows: rows}
-			})
-		},
-	}
-}
-
-func newAppsDescribeCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "describe <app-id>",
-		Short: "Show an app's details (version, source, enclave, status)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			env, err := loadEnv(cmd)
-			if err != nil {
-				return err
-			}
-			client, err := apiClient(cmd, env)
-			if err != nil {
-				return err
-			}
-			appID, err := resolveAppID(cmd.Context(), client, args[0])
-			if err != nil {
-				return err
-			}
-			app, err := client.GetApp(cmd.Context(), appID)
-			if err != nil {
-				return err
-			}
-			return output.Emit(env.Format, app, func() output.Table {
-				keys := []string{"name", "id", "app_type", "instance_size", "status", "owner_sub", "account_id",
-					"github_repo", "github_branch", "commit", "image", "cwasm_hash", "enclave_id", "created_at"}
-				rows := make([][]string, 0, len(keys))
-				for _, k := range keys {
-					if v := output.Str(app, k); v != "" {
-						rows = append(rows, []string{k, v})
-					}
-				}
-				// What the app serves in the clear through the platform gateway
-				// (its manifest surfaces); absent when everything is sealed.
-				if s := surfacesSummary(app); s != "" {
-					rows = append(rows, []string{"served_in_the_clear", s})
-				}
-				return output.Table{Headers: []string{"FIELD", "VALUE"}, Rows: rows}
-			})
-		},
-	}
-}
-
 func appType(a map[string]interface{}) string {
 	if v := output.Str(a, "app_type"); v != "" {
 		return v
@@ -223,10 +147,7 @@ func safeAccountName(v interface{}) string {
 	name, _ := v.(string)
 	var b strings.Builder
 	n := 0
-	for _, r := range name {
-		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf) {
-			continue
-		}
+	for _, r := range output.Cell(name) {
 		if n == 64 {
 			b.WriteRune('…')
 			break

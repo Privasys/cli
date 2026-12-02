@@ -98,7 +98,7 @@ func newFederationSetCmd() *cobra.Command {
 }
 
 func emitFederation(cmd *cobra.Command, env *Env, res map[string]interface{}) error {
-	if env.Format == "json" {
+	if structured(env.Format) {
 		return output.Emit(env.Format, res, nil)
 	}
 	out := cmd.OutOrStdout()
@@ -195,8 +195,8 @@ func newFederationRemoveCmd() *cobra.Command {
 			if err := client.RemoveFederation(cmd.Context(), args[0], args[1]); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Removed: users of %s sign in with %s through the platform's registration\n", args[0], args[1])
-			return nil
+			return emitDone(cmd, env, map[string]interface{}{"status": "removed", "client_id": args[0], "provider": args[1]},
+				"Removed: users of %s sign in with %s through the platform's registration", args[0], args[1])
 		},
 	}
 }

@@ -11,7 +11,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"text/tabwriter"
+	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -26,17 +27,18 @@ type Table struct {
 // the columns; for "json"/"yaml" it marshals v directly. tableFn may be nil
 // when only structured output makes sense.
 func Emit(format string, v interface{}, tableFn func() Table) error {
-	switch format {
-	case "json":
-		return writeJSON(os.Stdout, v)
-	case "yaml":
-		return writeYAML(os.Stdout, v)
-	default:
-		if tableFn == nil {
-			return writeJSON(os.Stdout, v)
-		}
+	if format != "json" && format != "yaml" && tableFn != nil {
 		return writeTable(os.Stdout, tableFn())
 	}
+	return Write(os.Stdout, format, v)
+}
+
+// Write writes v to w as YAML when format is "yaml", else as JSON.
+func Write(w io.Writer, format string, v interface{}) error {
+	if format == "yaml" {
+		return writeYAML(w, v)
+	}
+	return writeJSON(w, v)
 }
 
 func writeJSON(w io.Writer, v interface{}) error {
@@ -52,31 +54,75 @@ func writeYAML(w io.Writer, v interface{}) error {
 	return enc.Encode(v)
 }
 
+// gap separates two columns.
+const gap = "   "
+
+// writeTable writes the columns. Cells may hold text other people wrote, so
+// every one is cleaned; colour is added after the widths are known.
 func writeTable(w io.Writer, t Table) error {
 	if len(t.Rows) == 0 {
 		fmt.Fprintln(w, "No items.")
 		return nil
 	}
-	tw := tabwriter.NewWriter(w, 0, 2, 3, ' ', 0)
+	all := make([][]string, 0, len(t.Rows)+1)
 	if len(t.Headers) > 0 {
-		for i, h := range t.Headers {
-			if i > 0 {
-				fmt.Fprint(tw, "\t")
-			}
-			fmt.Fprint(tw, h)
-		}
-		fmt.Fprintln(tw)
+		all = append(all, t.Headers)
 	}
-	for _, row := range t.Rows {
-		for i, c := range row {
-			if i > 0 {
-				fmt.Fprint(tw, "\t")
+	all = append(all, t.Rows...)
+	var widths []int
+	for i, row := range all {
+		clean := make([]string, len(row))
+		for j, c := range row {
+			clean[j] = Cell(c)
+			if j == len(widths) {
+				widths = append(widths, 0)
 			}
-			fmt.Fprint(tw, c)
+			widths[j] = max(widths[j], utf8.RuneCountInString(clean[j]))
 		}
-		fmt.Fprintln(tw)
+		all[i] = clean
 	}
-	return tw.Flush()
+	for i, row := range all {
+		header := i == 0 && len(t.Headers) > 0
+		// Nothing after the last cell that has text.
+		last := len(row) - 1
+		for last > 0 && row[last] == "" {
+			last--
+		}
+		var b strings.Builder
+		for j := 0; j <= last && j < len(row); j++ {
+			if j > 0 {
+				b.WriteString(gap)
+			}
+			b.WriteString(paintCell(t.Headers, row, j, header))
+			if j < last {
+				b.WriteString(strings.Repeat(" ", widths[j]-utf8.RuneCountInString(row[j])))
+			}
+		}
+		if _, err := fmt.Fprintln(w, b.String()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// paintCell colours headers, and the cells that hold a status: a STATUS or
+// STATE column, or such a field in a FIELD/VALUE table.
+func paintCell(headers, row []string, j int, header bool) string {
+	if header {
+		return Slate(row[j])
+	}
+	label := ""
+	switch {
+	case j < len(headers) && headers[j] == "VALUE" && j > 0:
+		label = row[0]
+	case j < len(headers):
+		label = headers[j]
+	}
+	switch strings.ToLower(label) {
+	case "status", "state", "quote status", "verified":
+		return Status(row[j])
+	}
+	return row[j]
 }
 
 // Str returns a string field from a generic record, or "" if absent.

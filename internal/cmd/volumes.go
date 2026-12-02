@@ -39,23 +39,19 @@ attached or not. Resize is online and grow-only.`,
 
 func volumeRow(v map[string]interface{}) []string {
 	size := fmt.Sprintf("%v GB", output.Str(v, "size_gb"))
-	usage := ""
-	if used := output.Str(v, "used_mb"); used != "" {
-		usage = used + " MB used"
+	used := ""
+	if mb := output.Str(v, "used_mb"); mb != "" {
+		used = mb + " MB"
 	}
-	attached := "detached"
+	app := "-"
 	if v["attached"] == true {
-		attached = "attached"
+		app = output.Str(v, "app_name")
 	}
-	app := output.Str(v, "app_name")
-	if app == "" {
-		app = "-"
+	location := output.Str(v, "provider") + "/" + output.Str(v, "region")
+	if place, _ := v["place"].(map[string]interface{}); output.Str(place, "label") != "" {
+		location = output.Str(place, "label")
 	}
-	return []string{
-		output.Str(v, "id"), output.Str(v, "name"), size,
-		output.Str(v, "provider") + "/" + output.Str(v, "region"),
-		attached, app, usage, output.Str(v, "status"),
-	}
+	return []string{output.Str(v, "name"), output.Str(v, "status"), size, used, location, app, output.Str(v, "id")}
 }
 
 func newVolumesListCmd() *cobra.Command {
@@ -77,7 +73,7 @@ func newVolumesListCmd() *cobra.Command {
 				return err
 			}
 			return output.Emit(env.Format, vols, func() output.Table {
-				t := output.Table{Headers: []string{"ID", "NAME", "SIZE", "LOCATION", "STATE", "APP", "USAGE", "STATUS"}}
+				t := output.Table{Headers: []string{"NAME", "STATUS", "SIZE", "USED", "LOCATION", "ATTACHED TO", "ID"}}
 				for _, v := range vols {
 					t.Rows = append(t.Rows, volumeRow(v))
 				}
@@ -173,10 +169,7 @@ func newVolumesDeleteCmd() *cobra.Command {
 			if err := client.DeleteVolume(cmd.Context(), args[0]); err != nil {
 				return err
 			}
-			if !env.Quiet {
-				output.Success(cmd.ErrOrStderr(), "Volume deleted")
-			}
-			return nil
+			return emitDone(cmd, env, map[string]interface{}{"status": "deleted", "id": args[0]}, "Volume deleted")
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "delete without an interactive confirmation")

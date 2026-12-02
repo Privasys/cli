@@ -105,11 +105,12 @@ The default environment is production; pass --test for the test environment.`,
 			if err := run.Run(ctx); err != nil {
 				return err
 			}
+			result := map[string]interface{}{"status": "promoted", "enclave_id": enclaveID, "enclave": name, "release": release, "keys": len(targets)}
 			if dryRun {
-				return nil
+				result["status"] = "dry_run"
+				return emitDone(cmd, env, result, "Dry run: nothing was staged or approved")
 			}
-			output.Success(out, "Every key on %s admits %s", name, release)
-			return nil
+			return emitDone(cmd, env, result, "Every key on %s admits %s", name, release)
 		},
 	}
 	f := cmd.Flags()
@@ -135,7 +136,7 @@ func resolveEnclave(ctx context.Context, client *api.Client, ref string) (map[st
 			return e, nil
 		}
 	}
-	return nil, fmt.Errorf("no enclave named %q on this platform", ref)
+	return nil, notFoundf("no enclave named %q on this platform", ref)
 }
 
 // releaseLabel is the description on the approval card, at most 120 characters.

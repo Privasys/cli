@@ -188,10 +188,7 @@ func newBackupAccessRevokeCmd(live bool, arg string) *cobra.Command {
 			if err := client.RevokeBackupAccess(cmd.Context(), appID, live); err != nil {
 				return err
 			}
-			if !env.Quiet {
-				output.Success(cmd.ErrOrStderr(), "Read-only backup access revoked")
-			}
-			return nil
+			return emitDone(cmd, env, map[string]interface{}{"status": "revoked", "app_id": appID}, "Read-only backup access revoked")
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "revoke without an interactive confirmation")

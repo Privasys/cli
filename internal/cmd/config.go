@@ -29,16 +29,14 @@ func newConfigCmd() *cobra.Command {
 				if err := env.File.Set(args[0], args[1]); err != nil {
 					return err
 				}
-				if !env.Quiet {
-					output.Success(cmd.OutOrStdout(), "Set %s = %s", args[0], args[1])
-				}
-				return nil
+				return emitDone(cmd, env, map[string]interface{}{"status": "set", "key": args[0], "value": args[1]}, "Set %s = %s", args[0], args[1])
 			},
 		},
 		&cobra.Command{
-			Use:   "get <key>",
-			Short: "Get a configuration value",
-			Args:  cobra.ExactArgs(1),
+			Use:         "get <key>",
+			Annotations: rawOutput,
+			Short:       "Get a configuration value",
+			Args:        cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				env, err := loadEnv(cmd)
 				if err != nil {

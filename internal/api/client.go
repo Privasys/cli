@@ -159,11 +159,51 @@ type StatusError struct {
 	Body   []byte
 }
 
+// Error is the platform's own words when it gave some, never its raw JSON.
 func (e *StatusError) Error() string {
-	if e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden {
-		return fmt.Sprintf("not authorized (%d) — check your login and account access", e.Status)
+	reason := e.reason()
+	switch {
+	case e.Status == http.StatusUnauthorized:
+		return join("not authenticated: the platform did not accept your sign-in (run `privasys auth login`)", reason)
+	case e.Status == http.StatusForbidden:
+		return join("not authorized: your account cannot do this", reason)
+	case e.Status >= 500:
+		return join(fmt.Sprintf("the platform failed to answer (HTTP %d); try again in a moment", e.Status), reason)
+	case reason == "":
+		return fmt.Sprintf("the platform refused the request (HTTP %d)", e.Status)
 	}
-	return fmt.Sprintf("API error %d: %s", e.Status, strings.TrimSpace(string(e.Body)))
+	return reason
+}
+
+func join(what, reason string) string {
+	if reason == "" {
+		return what
+	}
+	return what + ": " + reason
+}
+
+// reason is the "message" of a JSON body, else its "error" (some answers put a
+// machine code there and the explanation in "message"), else the start of a
+// body that is plain text.
+func (e *StatusError) reason() string {
+	var doc struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(e.Body, &doc) == nil {
+		if doc.Message != "" {
+			return doc.Message
+		}
+		return doc.Error
+	}
+	s := strings.TrimSpace(string(e.Body))
+	if strings.HasPrefix(s, "<") {
+		return "" // a proxy's HTML page
+	}
+	if r := []rune(s); len(r) > 300 {
+		s = string(r[:300]) + "…"
+	}
+	return s
 }
 
 // Code returns the body's "error" field when the body is a JSON object.

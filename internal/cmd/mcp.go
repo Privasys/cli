@@ -19,9 +19,10 @@ import (
 func newMcpCmd() *cobra.Command {
 	c := &cobra.Command{Use: "mcp", Short: "Model Context Protocol server"}
 	c.AddCommand(&cobra.Command{
-		Use:   "serve",
-		Short: "Serve the platform as MCP tools over stdio (for AI agents)",
-		Long:  "Exposes the CLI's full command surface as MCP tools over newline-delimited JSON-RPC on stdio. Authenticates with the current session or a service account, exactly like the CLI.",
+		Use:         "serve",
+		Annotations: rawOutput,
+		Short:       "Serve the platform as MCP tools over stdio (for AI agents)",
+		Long:        "Exposes the CLI's full command surface as MCP tools over newline-delimited JSON-RPC on stdio. Authenticates with the current session or a service account, exactly like the CLI.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
 			if err != nil {

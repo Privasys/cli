@@ -145,12 +145,12 @@ claude plugin install privasys@privasys
 
 Tools include `whoami`, `apps_list`/`apps_describe`/`apps_create`/`apps_deploy`/`apps_call`/…, `attest`, `attest_direct` (client-side challenge), `verify_quote`, `account_show`, `team_list`/`team_add`, and `billing_*`. The server authenticates exactly like the CLI — a logged-in session, or a service account (`PRIVASYS_SERVICE_KEY`) for unattended use.
 
-**Scripting.** Every command takes `--format json` (and `yaml`); output auto-switches to JSON when stdout is not a TTY. `--no-input` never prompts. Stable exit codes:
+**Scripting.** Every command takes `--json` (short for `--format json`; `yaml` works too), and output switches to JSON by itself when stdout is not a TTY. Only the result goes to stdout: progress, warnings and questions go to stderr. With `--json`, an error is JSON too, on stderr: `{"error":{"code":"not_found","message":"…"}}`. A few commands print something of their own and ignore the format: `apps call`, `apps logs`, `auth print-access-token`, `config get`, `apps key backup-password`, `vault credential register`, and the servers (`mcp serve`, `vault serve`, `dev run`). `--no-input` never prompts. Stable exit codes:
 
 | Code | Meaning |
 | --- | --- |
 | `0` | success |
-| `1` | generic error |
+| `1` | an error, a command line that cannot run, or a refused attestation check |
 | `3` | not authenticated |
 | `4` | not authorized |
 | `5` | not found |
@@ -188,7 +188,7 @@ privasys apps attest <app> --format json                    # full result as JSO
 
 ## Configuration & environment
 
-Config lives at `~/.privasys/config.yaml` (named configurations). Global flags: `--endpoint`, `--issuer`, `--account`, `--format`, `--no-input`, `--quiet`.
+Config lives at `~/.privasys/config.yaml` (named configurations). Global flags: `--endpoint`, `--issuer`, `--account`, `--format`, `--json`, `--no-input`, `--quiet`.
 
 ```sh
 privasys config set endpoint https://api.developer.privasys.org

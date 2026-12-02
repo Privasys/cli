@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 // Brand colours (24-bit truecolor) from the Privasys palette.
@@ -14,6 +15,8 @@ const (
 	cGreen = "\033[38;2;52;232;158m"
 	cBlue  = "\033[38;2;0;188;242m"
 	cSlate = "\033[38;2;100;116;139m"
+	cAmber = "\033[38;2;245;158;11m"
+	cRed   = "\033[38;2;239;68;68m"
 	cWhite = "\033[97m"
 	cBold  = "\033[1m"
 	cReset = "\033[0m"
@@ -63,6 +66,42 @@ func Green(s string) string { return paint(cGreen, s) }
 func Blue(s string) string  { return paint(cBlue, s) }
 func Slate(s string) string { return paint(cSlate, s) }
 func Bold(s string) string  { return paint(cBold, s) }
+
+func Amber(s string) string { return paint(cAmber, s) }
+func Red(s string) string   { return paint(cRed, s) }
+
+// statusWords are the first words of the statuses the platform uses.
+var statusWords = func() map[string]string {
+	m := map[string]string{}
+	for code, words := range map[string]string{
+		cGreen: "active running live ready built success succeeded ok verified attached approved deployed true yes",
+		cAmber: "pending building queued starting preparing pulling deploying awaiting direct-pending frozen restoring staged",
+		cRed:   "failed error rejected refused not false unhealthy",
+		cSlate: "stopped deleted detached superseded revoked cancelled inactive",
+	} {
+		for _, w := range strings.Fields(words) {
+			m[w] = code
+		}
+	}
+	return m
+}()
+
+// Status colours a status by its first word; an unknown one is left plain.
+func Status(s string) string {
+	word, _, _ := strings.Cut(strings.ToLower(s), " ")
+	if code, ok := statusWords[strings.TrimRight(word, ":,")]; ok {
+		return paint(code, s)
+	}
+	return s
+}
+
+// Cross returns a red cross (plain ASCII when colour is off).
+func Cross() string {
+	if useColor {
+		return cRed + "✗" + cReset
+	}
+	return "FAILED"
+}
 
 // Check returns a light brand-green check mark (plain ASCII when colour is off).
 func Check() string {
