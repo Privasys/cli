@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Privasys/cli/internal/redirect"
 )
 
 // Client calls the platform API with a bearer access token.
@@ -38,7 +40,7 @@ func New(baseURL, token string) *Client {
 		// 120s matches the server's deploy/lifecycle route timeout: some
 		// operations (dedicated instance stop/start/delete) drive the
 		// cloud-ops agent synchronously through gcloud, which takes ~40s.
-		HTTP: &http.Client{Timeout: 120 * time.Second},
+		HTTP: &http.Client{Timeout: 120 * time.Second, CheckRedirect: redirect.SameServer},
 	}
 }
 

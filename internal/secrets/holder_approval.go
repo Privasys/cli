@@ -16,8 +16,8 @@ import (
 
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 
-	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/idphttp"
+	"github.com/Privasys/cli/internal/output"
 )
 
 // Pinned wallet holders (wire formats §13): a key whose rule for an operation

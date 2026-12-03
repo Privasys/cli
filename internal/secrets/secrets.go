@@ -42,8 +42,8 @@ import (
 
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 
-	cliratls "github.com/Privasys/cli/internal/ratls"
 	"github.com/Privasys/cli/internal/idphttp"
+	cliratls "github.com/Privasys/cli/internal/ratls"
 )
 
 const grantPath = "/vault/key-creation-grant"

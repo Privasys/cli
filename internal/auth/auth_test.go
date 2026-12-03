@@ -346,7 +346,7 @@ func TestTheSignInStaysOnItsServer(t *testing.T) {
 		idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, elsewhere.URL+"/token", status)
 		}))
-		if _, err := refresh(context.Background(), idp.URL, "secret-refresh"); err == nil || !strings.Contains(err.Error(), "redirects to another") || strings.Contains(err.Error(), "secret-refresh") {
+		if _, err := refresh(context.Background(), idp.URL, "secret-refresh"); err == nil || !strings.Contains(err.Error(), "redirects to another server") || strings.Contains(err.Error(), "secret-refresh") {
 			t.Errorf("%d: %v", status, err)
 		}
 		idp.Close()
