@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -199,17 +198,4 @@ func checkSubcommand(root *cobra.Command, args []string) error {
 		msg += fmt.Sprintf(" (see `%s --help`)", cmd.CommandPath())
 	}
 	return usagef("%s", msg)
-}
-
-// platformNote names the platform on stderr when it is not production, so a
-// person never mistakes one for the other. Scripts and agents do not get it.
-func platformNote(env *Env) {
-	if env.Quiet || env.Cfg.Endpoint == config.DefaultEndpoint || !output.IsTTY(os.Stderr) || !stdoutIsTTY() {
-		return
-	}
-	name := strings.TrimPrefix(env.Cfg.Endpoint, "https://")
-	if config.IsTestEndpoint(env.Cfg.Endpoint) {
-		name = "test platform"
-	}
-	fmt.Fprintln(os.Stderr, output.Amber("["+name+"]"))
 }

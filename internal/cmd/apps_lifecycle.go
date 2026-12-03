@@ -341,7 +341,7 @@ func newAppsStoreListingCmd() *cobra.Command {
 func newAppsDeleteCmd() *cobra.Command {
 	var force, withVolume, withBackups bool
 	cmd := &cobra.Command{
-		Use:   "delete <app-id>",
+		Use:   "delete <app>",
 		Short: "Delete an app (its volume and backups are KEPT and keep billing unless --with-volume / --with-backups)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -571,8 +571,6 @@ func emitFanout(cmd *cobra.Command, env *Env, res map[string]interface{}, verb s
 	})
 }
 
-// confirm asks a y/N question. It refuses to guess in non-interactive contexts
-// (--no-input or a non-TTY), where the caller must pass an explicit --yes.
 // showPending shows what a promote is about to approve. When the owner will be
 // asked, it is shown whatever the output format or --quiet: nobody is asked to
 // approve what they were not shown.
@@ -588,6 +586,8 @@ func showPending(cmd *cobra.Command, env *Env, pend interface{}, asking bool) er
 	return nil
 }
 
+// confirm asks a y/N question. It refuses to guess in non-interactive contexts
+// (--no-input or a non-TTY), where the caller must pass an explicit --yes.
 func confirm(cmd *cobra.Command, env *Env, prompt string) (bool, error) {
 	if env.NoInput || !stdoutIsTTY() {
 		return false, fmt.Errorf("refusing to prompt; pass --yes to proceed")
@@ -1762,7 +1762,7 @@ func newVersionsRevokeCmd() *cobra.Command {
 
 func newAppsLocationsCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "locations <app-id>",
+		Use:   "locations <app>",
 		Short: "List the locations this app can be deployed to",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1802,7 +1802,7 @@ func newAppsDeployCmd() *cobra.Command {
 	var restore string
 	var watch, confirmSurfaces bool
 	cmd := &cobra.Command{
-		Use:   "deploy <app-id>",
+		Use:   "deploy <app>",
 		Short: "Deploy a version to an enclave",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -2043,7 +2043,7 @@ func watchDeployment(cmd *cobra.Command, client *api.Client, env *Env, appID, de
 func newAppsStopCmd() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
-		Use:   "stop <app-id> <deployment-id>",
+		Use:   "stop <app> <deployment-id>",
 		Short: "Stop a running deployment",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -2074,7 +2074,7 @@ func newAppsStopCmd() *cobra.Command {
 
 func newAppsAPICmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "api <app-id>",
+		Use:   "api <app>",
 		Short: "List the app's exported functions (schema)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -2335,7 +2335,7 @@ func resolveContainerPath(app map[string]interface{}, function string) string {
 
 func newAppsBuildsCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "builds <app-id>",
+		Use:   "builds <app>",
 		Short: "List build jobs",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -2446,7 +2446,7 @@ func newAppsConfigureCmd() *cobra.Command {
 	var set []string
 	var data string
 	cmd := &cobra.Command{
-		Use:   "configure <app-id>",
+		Use:   "configure <app>",
 		Short: "Configure an app (applies its owner setup; lifts the freeze gate)",
 		Long: `Submits owner configuration to the app's image-declared configure section
 (or a legacy role:config tool) via the control plane. A successful call lifts the
@@ -2510,7 +2510,7 @@ func newAppsDependenciesCmd() *cobra.Command {
 	var data string
 	var clear bool
 	cmd := &cobra.Command{
-		Use:   "dependencies <app-id>",
+		Use:   "dependencies <app>",
 		Short: "Set the app's attested cross-enclave dependency set",
 		Long: `Pins the app to a fixed set of dependency identities (measurements + required
 OIDs per dependency app). On the next (re)deploy the runtime seals the set into
@@ -2569,7 +2569,7 @@ func newAppsAllowedCallersCmd() *cobra.Command {
 	var platforms []string
 	var attestationServer string
 	cmd := &cobra.Command{
-		Use:   "allowed-callers <app-id>",
+		Use:   "allowed-callers <app>",
 		Short: "Set which attested apps are recognised as callers over ingress mutual RA-TLS",
 		Long: `Sets the attested apps recognised as callers of this app over ingress mutual
 RA-TLS. On the next (re)deploy the runtime installs it as the ingress verification
@@ -2709,7 +2709,7 @@ func newAppsActionCmd() *cobra.Command {
 	var arg []string
 	var data string
 	cmd := &cobra.Command{
-		Use:   "action <app-id> <name>",
+		Use:   "action <app> <name>",
 		Short: "Run an app action tool, polling progress to completion",
 		Long: `Invokes a role:action tool by name via the control plane. If the tool declares
 a progress channel (x-privasys.progress), polls the status tool until it reaches

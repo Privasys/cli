@@ -189,7 +189,7 @@ func newAppsOwnersCmd() *cobra.Command {
 	c := &cobra.Command{Use: "owners", Short: "Manage who can access an app"}
 	c.AddCommand(
 		&cobra.Command{
-			Use:   "list <app-id>",
+			Use:   "list <app>",
 			Short: "List app owners",
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -214,7 +214,7 @@ func newAppsOwnersCmd() *cobra.Command {
 		},
 		newAppsOwnersAddCmd(),
 		&cobra.Command{
-			Use:   "remove <app-id> <sub>",
+			Use:   "remove <app> <sub>",
 			Short: "Remove an app owner",
 			Args:  cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -245,7 +245,7 @@ func newAppsOwnersCmd() *cobra.Command {
 func newAppsOwnersAddCmd() *cobra.Command {
 	var email, name string
 	cmd := &cobra.Command{
-		Use:   "add <app-id> <sub>",
+		Use:   "add <app> <sub>",
 		Short: "Grant a member access to an app",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {

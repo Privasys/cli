@@ -61,6 +61,11 @@ func (c *Configuration) PlatformAudience() string {
 	return DefaultAudience
 }
 
+// IsProduction reports whether the endpoint is the production platform.
+func IsProduction(endpoint string) bool {
+	return strings.ToLower(strings.TrimRight(endpoint, "/")) == DefaultEndpoint
+}
+
 // IsTestEndpoint reports whether the endpoint is the Privasys test platform.
 func IsTestEndpoint(endpoint string) bool {
 	switch strings.ToLower(strings.TrimRight(endpoint, "/")) {

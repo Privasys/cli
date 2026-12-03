@@ -24,7 +24,7 @@ scoop install privasys
 
 **Debian / RPM:** download the `.deb` or `.rpm` for your arch from the [releases page](https://github.com/Privasys/cli/releases) and install it with `dpkg -i` / `rpm -i`.
 
-**Binaries:** download the archive for your OS/arch from the [releases page](https://github.com/Privasys/cli/releases) and put `privasys` on your `PATH`. Windows binaries are currently unsigned.
+**Binaries:** download the archive for your OS/arch from the [releases page](https://github.com/Privasys/cli/releases) and put `privasys` on your `PATH`. Windows binaries are signed by Privasys Ltd.
 
 > `go install` is not supported: the CLI links the RA-TLS client library through a `replace` directive. Use the released binaries, or check out `Privasys/ra-tls-clients` next to this repo and run `go build ./cmd/privasys`.
 
@@ -33,9 +33,11 @@ Verify:
 privasys version
 ```
 
-Shell completions:
+Tab completion, for commands, flags and the names of your apps, instances, volumes and vaults:
 ```sh
-privasys completion bash|zsh|fish|powershell
+privasys completion powershell | Out-String | Invoke-Expression   # add this line to your $PROFILE
+source <(privasys completion bash)                                # add this line to your ~/.bashrc
+privasys completion zsh --help                                    # how to install it for zsh (or fish)
 ```
 
 ## Quickstart
@@ -43,7 +45,7 @@ privasys completion bash|zsh|fish|powershell
 ```sh
 privasys auth login                 # scan the QR with your Privasys Wallet
 privasys apps list
-privasys apps describe <app-id>
+privasys apps describe <app>
 privasys apps attest <app>
 ```
 
@@ -74,7 +76,7 @@ Commands that take an app accept either its **id or its name** (e.g. `privasys a
 | `key-policy` | `add-holder`, `remove-holder`, `add-credential`, `tcb-policy`, `retire-runtime` |
 | `team` | `list`, `add`, `set-role`, `remove` |
 | `billing` | `balance`, `usage`, `ledger`, `status`, `subscribe`, `buy-credits`, `portal` |
-| `attest` | `attest <app-id>` (see [Attestation](#attestation)) |
+| `attest` | `attest <app>`, also `apps attest <app>` (see [Attestation](#attestation)) |
 | `auth` | `login`, `begin`, `poll`, `activate-service-account`, `whoami`, `print-access-token`, `list`, `logout` |
 | `config` | `set`, `get`, `list` |
 | `mcp` | `serve` (see [For AI agents](#for-ai-agents)) |
@@ -188,7 +190,7 @@ privasys apps attest <app> --format json                    # full result as JSO
 
 ## Configuration & environment
 
-Config lives at `~/.privasys/config.yaml` (named configurations). Global flags: `--endpoint`, `--issuer`, `--account`, `--format`, `--json`, `--no-input`, `--quiet`.
+Config lives at `~/.privasys/config.yaml` (named configurations). Global flags: `--prod`, `--test`, `--endpoint`, `--issuer`, `--account`, `--format`, `--json`, `--no-input`, `--quiet`.
 
 ```sh
 privasys config set endpoint https://api.developer.privasys.org

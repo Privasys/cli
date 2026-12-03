@@ -200,7 +200,7 @@ platform with the ` + "`privasys`" + ` CLI, which is also an MCP server (` + "`p
 - **Auth**: ` + "`privasys auth login`" + ` (human, wallet/passkey) or set ` + "`PRIVASYS_SERVICE_KEY`" + ` for unattended use.
 - **Deploy loop**: ` + "`privasys apps create`" + ` -> ` + "`privasys apps deploy <app> --watch`" + ` -> ` + "`privasys apps call <app> <api>`" + `.
 - **Verify**: ` + "`privasys apps attest <app>`" + ` challenges the enclave directly over RA-TLS and verifies its hardware quote. Always attest before trusting an endpoint.
-- **Environment**: commands target production; ` + "`--test`" + ` targets the Privasys test environment.
+- **Environment**: name the platform on every command: ` + "`--prod`" + ` or ` + "`--test`" + `. A bare command follows the saved configuration (production unless it says otherwise).
 - **Manifest**: the app's ` + "`privasys.json`" + ` (embedded as the ` + "`org.privasys.manifest`" + ` image label) declares its tools, who may call each one (` + "`x-privasys.auth`" + `), its configure step and what it serves in the clear. The ` + "`privasys`" + ` skill installed next to this file explains it in full.
 - **Machine output**: every command takes ` + "`--format json`" + `; ` + "`--no-input`" + ` never prompts. Exit codes: 0 ok, 3 not authenticated, 4 not authorized, 5 not found.
 

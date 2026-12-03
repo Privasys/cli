@@ -99,7 +99,7 @@ func platformToken(ctx context.Context, issuer, aud string) (string, error) {
 		}
 		tr, err := refreshWithScope(ctx, issuer, cred.RefreshToken, scope)
 		if err != nil {
-			return fmt.Errorf("the sign-in to %s could not be refreshed (run `privasys auth login` with the same --endpoint or --test): %w",
+			return fmt.Errorf("the sign-in to %s could not be refreshed (run `privasys auth login` with the same --prod, --test or --endpoint): %w",
 				platformName(aud), err)
 		}
 		cred.AccessToken = tr.AccessToken
@@ -199,7 +199,7 @@ func AccessTokenForAudience(ctx context.Context, issuer, audience string) (strin
 		}
 		tr, err := refreshWithScope(ctx, issuer, cred.RefreshToken, "openid audience:"+audience)
 		if err != nil {
-			return fmt.Errorf("the sign-in to %s could not be refreshed for %s (run `privasys auth login` with the same --endpoint or --test): %w",
+			return fmt.Errorf("the sign-in to %s could not be refreshed for %s (run `privasys auth login` with the same --prod, --test or --endpoint): %w",
 				platformName(platform), audience, err)
 		}
 		// Persist the rotated refresh token (single-use rotation).

@@ -54,7 +54,7 @@ to try again for the keys left.
                 admit the release, so that app will not start after the roll
   --parallel    how many stages or promotes run at once (default 4)
 
-The default environment is production; pass --test for the test environment.`,
+Name the platform with --prod or --test: a roll is for one of them.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(release) == "" {

@@ -237,9 +237,11 @@ REST facade** over a vault (CLI only) so non-CLI clients use the vHSM unchanged.
 
 ## Conventions
 
-- The CLI and MCP server talk to **production** by default. `--test` targets the
-  Privasys test environment, `--endpoint <url>` a custom one. Pass the same flag
-  on every command of a session.
+- A fresh CLI talks to **production**, but a saved configuration or
+  `PRIVASYS_ENDPOINT` can point a bare command elsewhere. So name the platform on
+  every command: `--prod` (CLI v0.72 or later) or `--test`, or `--endpoint <url>`
+  for a custom one. `privasys config list` shows what a bare command would use.
+  Never assume the platform before a command that changes or deletes something.
 - `--account <id>` (or the `account` config key) acts in another account the
   user belongs to. Since CLI v0.59.0 it takes effect; older CLIs ignored it and
   acted in the personal account. A write tool's result then ends with

@@ -7,6 +7,7 @@ package cmd
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
@@ -30,6 +31,9 @@ type Env struct {
 	Format  string
 	NoInput bool
 	Quiet   bool
+	// PlatformFrom is where the choice of platform came from when no flag made
+	// it (choosePlatform).
+	PlatformFrom string
 }
 
 // NewRoot builds the root command.
@@ -53,8 +57,9 @@ func NewRoot() *cobra.Command {
 
 	root.PersistentFlags().String("format", "", "output format: table|json|yaml")
 	root.PersistentFlags().Bool("json", false, "short for --format json")
-	root.PersistentFlags().String("endpoint", "", "platform API base URL (custom environment; overrides --test)")
-	root.PersistentFlags().Bool("test", false, "use the Privasys test/dev environment (default is production)")
+	root.PersistentFlags().String("endpoint", "", "platform API base URL, for a custom environment")
+	root.PersistentFlags().Bool("prod", false, "use the production platform, whatever your saved configuration says")
+	root.PersistentFlags().Bool("test", false, "use the Privasys test platform")
 	root.PersistentFlags().String("issuer", "", "identity provider issuer URL")
 	root.PersistentFlags().String("account", "", "account id to act on")
 	root.PersistentFlags().Bool("no-input", false, "never prompt; fail instead")
@@ -85,6 +90,9 @@ func NewRoot() *cobra.Command {
 		newUpdateCmd(),
 		newDevCmd(),
 	)
+	applyGroups(root)
+	applyExamples(root)
+	addCompletion(root)
 	return root
 }
 
@@ -124,13 +132,9 @@ func loadEnv(cmd *cobra.Command) (*Env, error) {
 	}
 	cfg := f.Active() // applies PRIVASYS_* env overrides
 
-	// Endpoint precedence: --endpoint (custom) > --test (dev preset) >
-	// PRIVASYS_ENDPOINT / config > default (production).
-	if test, _ := cmd.Flags().GetBool("test"); test {
-		cfg.Endpoint = config.TestEndpoint
-	}
-	if v, _ := cmd.Flags().GetString("endpoint"); v != "" {
-		cfg.Endpoint = v
+	from, err := choosePlatform(cmd, cfg)
+	if err != nil {
+		return nil, err
 	}
 	if v, _ := cmd.Flags().GetString("issuer"); v != "" {
 		cfg.Issuer = v
@@ -159,9 +163,14 @@ func loadEnv(cmd *cobra.Command) (*Env, error) {
 		format = "json"
 	}
 	noInput, _ := cmd.Flags().GetBool("no-input")
+	switch strings.ToLower(os.Getenv("PRIVASYS_NO_INPUT")) {
+	case "", "0", "false", "no":
+	default:
+		noInput = true
+	}
 	quiet, _ := cmd.Flags().GetBool("quiet")
 
-	env := &Env{File: f, Cfg: cfg, Format: format, NoInput: noInput, Quiet: quiet}
+	env := &Env{File: f, Cfg: cfg, Format: format, NoInput: noInput, Quiet: quiet, PlatformFrom: from}
 	noteOnce.Do(func() { platformNote(env) })
 	return env, nil
 }

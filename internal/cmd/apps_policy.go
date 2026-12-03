@@ -55,7 +55,7 @@ again when it moves.`,
 
 func newAppsPolicyShowCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "show <app-id>",
+		Use:   "show <app>",
 		Short: "Show the approved policy the platform holds for this app",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -97,7 +97,7 @@ func newAppsPolicySignCmd() *cobra.Command {
 		oneByOne  bool
 	)
 	cmd := &cobra.Command{
-		Use:     "approve <app-id> [<app-id>...]",
+		Use:     "approve <app> [<app>...]",
 		Aliases: []string{"sign"},
 		Short:   "Approve this app's policy and upload it",
 		Long: `Builds the policy document, asks you to approve it on your device, and uploads

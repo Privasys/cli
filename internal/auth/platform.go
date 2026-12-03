@@ -44,7 +44,7 @@ func platformName(aud string) string {
 type NotSignedInError struct{ Platform string }
 
 func (e *NotSignedInError) Error() string {
-	return fmt.Sprintf("not signed in to %s: run `privasys auth login` with the same --endpoint or --test as this command", e.Platform)
+	return fmt.Sprintf("not signed in to %s: run `privasys auth login` with the same --prod, --test or --endpoint as this command", e.Platform)
 }
 
 // Is makes a NotSignedInError match ErrNotLoggedIn.
