@@ -51,7 +51,7 @@ func managerPolicy(p ManagerParams) (*rc.VerificationPolicy, error) {
 	if err := p.Runtime.valid(); err != nil {
 		return nil, err
 	}
-	qv, err := quoteVerification(p.AttServerURL, p.AttServerTok)
+	qv, err := QuoteVerification(p.AttServerURL, p.AttServerTok)
 	if err != nil {
 		return nil, err
 	}

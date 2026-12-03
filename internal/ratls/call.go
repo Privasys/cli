@@ -48,7 +48,7 @@ var ErrNoQuoteVerification = Refused("no attestation-server token, so the enclav
 // leaf matches the pin (host measurements, app id, code hash). Container
 // responses (incl. chunked/SSE) stream to out; the response status is returned.
 func Call(ctx context.Context, p CallParams, out io.Writer) (int, error) {
-	qv, err := quoteVerification(p.AttServerURL, p.AttServerTok)
+	qv, err := QuoteVerification(p.AttServerURL, p.AttServerTok)
 	if err != nil {
 		return 0, err
 	}

@@ -141,7 +141,7 @@ func Verify(ctx context.Context, p Params) (*Result, error) {
 		}
 		expect = &m
 	}
-	qv, err := quoteVerification(p.AttServerURL, p.AttServerTok)
+	qv, err := QuoteVerification(p.AttServerURL, p.AttServerTok)
 	if err != nil {
 		return nil, err
 	}

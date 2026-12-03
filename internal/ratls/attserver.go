@@ -14,13 +14,14 @@ import (
 // unless the caller names another.
 const PrivasysAttServer = "https://as.privasys.org/verify"
 
-// quoteVerification is how the enclave's quote is verified remotely. Every
-// attested command goes through it, so these hold for all of them:
+// QuoteVerification is how an enclave's quote is verified remotely. Every
+// attested connection goes through it, to apps and to vaults, so these hold for
+// all of them:
 //   - there is always a server, and it is reached over https (http only on
 //     this machine, for someone running their own);
 //   - the caller's token is for the Privasys server and goes nowhere else:
 //     another server gets none.
-func quoteVerification(server, token string) (*rc.QuoteVerificationConfig, error) {
+func QuoteVerification(server, token string) (*rc.QuoteVerificationConfig, error) {
 	if server == PrivasysAttServer {
 		if token == "" {
 			return nil, ErrNoQuoteVerification

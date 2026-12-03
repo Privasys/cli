@@ -5,11 +5,9 @@ package secrets
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"os"
 
-	ratls "enclave-os-mini/clients/go/ratls"
 	vault "github.com/Privasys/enclave-vaults-client/go/vault"
 )
 
@@ -26,17 +24,9 @@ func Export(ctx context.Context, p ExportParams) ([]byte, *ExportResult, error) 
 	if p.Threshold < 2 {
 		p.Threshold = 2
 	}
-	mre, err := hex.DecodeString(p.MRENCLAVE)
-	if err != nil || len(mre) != 32 {
-		return nil, nil, fmt.Errorf("vault mrenclave must be 32 bytes of hex")
-	}
-	verify := &ratls.VerificationPolicy{
-		TEE:       ratls.TeeTypeSGX,
-		MRENCLAVE: mre,
-		QuoteVerification: &ratls.QuoteVerificationConfig{
-			Endpoint: p.AttServer,
-			Token:    p.AttToken,
-		},
+	verify, err := verifyPolicy(p.MRENCLAVE, p.AttServer, p.AttToken)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// The owner authenticates with their bearer; when the key's policy gates

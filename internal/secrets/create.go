@@ -18,20 +18,24 @@ import (
 
 	ratls "enclave-os-mini/clients/go/ratls"
 	vault "github.com/Privasys/enclave-vaults-client/go/vault"
+
+	cliratls "github.com/Privasys/cli/internal/ratls"
 )
 
 // verifyPolicy builds the RA-TLS verification policy for a vault dial from the
-// constellation addressing (mrenclave pin + attestation server + token).
+// constellation addressing (mrenclave pin + attestation server + token). The
+// token goes to the Privasys attestation server only, whoever named another:
+// a flag, or the vault directory.
 func verifyPolicy(mrenclaveHex, attServer, attToken string) (*ratls.VerificationPolicy, error) {
 	mre, err := hex.DecodeString(mrenclaveHex)
 	if err != nil || len(mre) != 32 {
 		return nil, fmt.Errorf("vault mrenclave must be 32 bytes of hex")
 	}
-	return &ratls.VerificationPolicy{
-		TEE:               ratls.TeeTypeSGX,
-		MRENCLAVE:         mre,
-		QuoteVerification: &ratls.QuoteVerificationConfig{Endpoint: attServer, Token: attToken},
-	}, nil
+	qv, err := cliratls.QuoteVerification(attServer, attToken)
+	if err != nil {
+		return nil, err
+	}
+	return &ratls.VerificationPolicy{TEE: ratls.TeeTypeSGX, MRENCLAVE: mre, QuoteVerification: qv}, nil
 }
 
 func vaultReg(ep string) vault.VaultRegistration {
@@ -524,17 +528,9 @@ func Create(ctx context.Context, p CreateParams) (*Result, error) {
 		return nil, err
 	}
 
-	mre, err := hex.DecodeString(p.MRENCLAVE)
-	if err != nil || len(mre) != 32 {
-		return nil, fmt.Errorf("vault mrenclave must be 32 bytes of hex")
-	}
-	verify := &ratls.VerificationPolicy{
-		TEE:       ratls.TeeTypeSGX,
-		MRENCLAVE: mre,
-		QuoteVerification: &ratls.QuoteVerificationConfig{
-			Endpoint: p.AttServer,
-			Token:    p.AttToken,
-		},
+	verify, err := verifyPolicy(p.MRENCLAVE, p.AttServer, p.AttToken)
+	if err != nil {
+		return nil, err
 	}
 
 	con := vault.NewStaticConstellation(p.Endpoints, vault.DialOptions{
@@ -589,17 +585,9 @@ func CreateInVault(ctx context.Context, p VaultCreateParams) (*Result, error) {
 	if threshold < 1 {
 		threshold = 2
 	}
-	mre, err := hex.DecodeString(addr.MRENCLAVE)
-	if err != nil || len(mre) != 32 {
-		return nil, fmt.Errorf("vault mrenclave must be 32 bytes of hex")
-	}
-	verify := &ratls.VerificationPolicy{
-		TEE:       ratls.TeeTypeSGX,
-		MRENCLAVE: mre,
-		QuoteVerification: &ratls.QuoteVerificationConfig{
-			Endpoint: addr.AttServer,
-			Token:    p.AttToken,
-		},
+	verify, err := verifyPolicy(addr.MRENCLAVE, addr.AttServer, p.AttToken)
+	if err != nil {
+		return nil, err
 	}
 	opts := vault.DialOptions{ClientCert: cert, VaultPolicy: verify}
 	if err := withCreateApproval(ctx, p, addr, grant, &opts); err != nil {

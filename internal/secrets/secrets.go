@@ -41,6 +41,8 @@ import (
 	"time"
 
 	"github.com/Privasys/enclave-vaults-client/go/vault"
+
+	cliratls "github.com/Privasys/cli/internal/ratls"
 )
 
 const grantPath = "/vault/key-creation-grant"
@@ -66,7 +68,7 @@ const (
 	// fallback fails obscurely — "key not found" or a policy denial — instead
 	// of simply being unreachable.
 	DefaultMRENCLAVE = "6313a1799cd5afc7d97b12572f1e21bca0b616cbd8bac6328b9c076a25abb5cb"
-	DefaultAttServer = "https://as.privasys.org/verify"
+	DefaultAttServer = cliratls.PrivasysAttServer
 )
 
 // CreateParams carries everything needed to create a user secret.
