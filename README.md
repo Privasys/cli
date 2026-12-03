@@ -162,7 +162,7 @@ TOKEN=$(privasys auth print-access-token)        # pipe into curl
 privasys apps list --format json | jq '.[].name'
 ```
 
-**Custom environments.** With `--endpoint` (or `PRIVASYS_ENDPOINT`) the CLI must be told which token the platform takes, and sends nothing until it is: set `PRIVASYS_AUDIENCE`, or save both with `privasys config set endpoint <url>` and then `privasys config set audience <audience>`.
+**Custom environments.** With `--endpoint` (or `PRIVASYS_ENDPOINT`) the CLI must be told which token the platform takes, and sends nothing until it is: set `PRIVASYS_AUDIENCE`, or save both with `privasys config set endpoint <url>` and then `privasys config set audience <audience>`. The platform and the sign-in server (`--issuer`) must be https, or http on localhost.
 
 ## Attestation
 

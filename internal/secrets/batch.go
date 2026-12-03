@@ -35,6 +35,8 @@ import (
 	"time"
 
 	"github.com/skip2/go-qrcode"
+
+	"github.com/Privasys/cli/internal/idphttp"
 )
 
 const (
@@ -175,7 +177,7 @@ func postBatchBegin(ctx context.Context, issuer, bearer string, body []byte) ([]
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := idphttp.Client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("batch begin: %w", err)
 	}
@@ -299,7 +301,7 @@ func pollBatchToken(ctx context.Context, u, bearer string) ([]batchToken, bool, 
 		return nil, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := idphttp.Client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, false, ctx.Err()

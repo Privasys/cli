@@ -19,6 +19,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -329,5 +330,41 @@ func TestNoAudienceNoToken(t *testing.T) {
 	SetPlatformAudience(PlatformAudience)
 	if tok, err := AccessToken(context.Background(), "https://idp.example"); tok != "production" || err != nil {
 		t.Errorf("with the audience: %q, %v", tok, err)
+	}
+}
+
+// A sign-in never follows a redirect to another server.
+func TestTheSignInStaysOnItsServer(t *testing.T) {
+	var reached atomic.Int32
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		_ = r.ParseForm()
+		t.Errorf("another server received refresh_token=%q", r.FormValue("refresh_token"))
+	}))
+	defer elsewhere.Close()
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, elsewhere.URL+"/token", status)
+		}))
+		if _, err := refresh(context.Background(), idp.URL, "secret-refresh"); err == nil || !strings.Contains(err.Error(), "redirects to another") || strings.Contains(err.Error(), "secret-refresh") {
+			t.Errorf("%d: %v", status, err)
+		}
+		idp.Close()
+	}
+	if reached.Load() != 0 {
+		t.Errorf("%d requests left the sign-in server", reached.Load())
+	}
+	// A redirect on the same server still works.
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			http.Redirect(w, r, "/v2/token", http.StatusTemporaryRedirect)
+			return
+		}
+		_ = r.ParseForm()
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"access_token": "new", "expires_in": 900, "scope": r.FormValue("refresh_token")})
+	}))
+	defer idp.Close()
+	if tr, err := refresh(context.Background(), idp.URL, "rt"); err != nil || tr.AccessToken != "new" || tr.Scope != "rt" {
+		t.Errorf("same server: %+v, %v", tr, err)
 	}
 }

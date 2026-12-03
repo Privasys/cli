@@ -173,6 +173,9 @@ func (f *File) Set(key, value string) error {
 		}
 		c.UseEndpoint(value)
 	case "issuer":
+		if err := CheckIssuer(value); err != nil {
+			return err
+		}
 		c.Issuer = value
 	case "account":
 		c.Account = value

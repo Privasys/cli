@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/Privasys/cli/internal/idphttp"
 )
 
 // StepUpAssertFunc produces a WebAuthn assertion (the JSON body privasys.id's
@@ -27,7 +29,7 @@ func postBearer(ctx context.Context, u, bearer string, body []byte) ([]byte, err
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := idphttp.Client.Do(req)
 	if err != nil {
 		return nil, err
 	}

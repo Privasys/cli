@@ -54,6 +54,9 @@ func checkPlatform(cmd *cobra.Command, cfg *config.Configuration) error {
 	if err := config.CheckEndpoint(cfg.Endpoint); err != nil {
 		return usagef("%v; nothing was sent", err)
 	}
+	if err := config.CheckIssuer(cfg.Issuer); err != nil {
+		return usagef("%v; nothing was sent", err)
+	}
 	// A token given for this run is sent as it is: there is none to ask for.
 	if cfg.PlatformAudience() == "" && os.Getenv("PRIVASYS_ACCESS_TOKEN") == "" {
 		return usagef("%s is not a Privasys platform, so the CLI does not know which token it takes; nothing was sent. "+

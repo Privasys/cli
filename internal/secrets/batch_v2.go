@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/Privasys/enclave-vaults-client/go/vault"
+
+	"github.com/Privasys/cli/internal/idphttp"
 )
 
 // batchableV2 says whether an operation may be approved in a batch. Export and
@@ -166,7 +168,7 @@ func BeginBatchV2(ctx context.Context, issuer, bearer, label, audience string, e
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := idphttp.Client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("batch begin: %w", err)
 	}

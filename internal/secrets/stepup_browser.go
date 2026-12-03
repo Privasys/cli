@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/skip2/go-qrcode"
+
+	"github.com/Privasys/cli/internal/idphttp"
 )
 
 // BrowserOpener launches a URL in the user's browser. It is best-effort: the
@@ -209,7 +211,7 @@ func getStepUpToken(ctx context.Context, u, bearer string) (string, bool, error)
 		return "", false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := idphttp.Client.Do(req)
 	if err != nil {
 		return "", false, err
 	}

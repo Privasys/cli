@@ -59,11 +59,20 @@ func Loopback(host string) bool {
 
 // CheckEndpoint refuses an address a token must not be sent to: the platform
 // is reached over https, and over http only on this machine.
-func CheckEndpoint(endpoint string) error {
-	u, err := url.Parse(strings.TrimSpace(endpoint))
+func CheckEndpoint(endpoint string) error { return checkAddress("the platform's address", endpoint) }
+
+// CheckIssuer is the same rule for the identity provider, which is sent what
+// signs the user in: refresh tokens, service-account assertions and, for an
+// approval, the user's access token.
+func CheckIssuer(issuer string) error {
+	return checkAddress("the sign-in server's address (issuer)", issuer)
+}
+
+func checkAddress(what, address string) error {
+	u, err := url.Parse(strings.TrimSpace(address))
 	if err != nil || u.Hostname() == "" || u.User != nil ||
 		!(strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http") && Loopback(u.Hostname())) {
-		return fmt.Errorf("the platform's address must be an https URL (http only on localhost), not %q", redacted(endpoint))
+		return fmt.Errorf("%s must be an https URL (http only on localhost), not %q", what, redacted(address))
 	}
 	return nil
 }

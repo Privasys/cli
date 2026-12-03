@@ -43,6 +43,7 @@ import (
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 
 	cliratls "github.com/Privasys/cli/internal/ratls"
+	"github.com/Privasys/cli/internal/idphttp"
 )
 
 const grantPath = "/vault/key-creation-grant"
@@ -376,7 +377,7 @@ func requestGrant(ctx context.Context, p CreateParams, cnf string) (string, erro
 	}
 	req.Header.Set("Authorization", "Bearer "+p.Bearer)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := idphttp.Client.Do(req)
 	if err != nil {
 		return "", err
 	}

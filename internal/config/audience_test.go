@@ -37,14 +37,18 @@ func TestPlatformAudience(t *testing.T) {
 
 func TestCheckEndpoint(t *testing.T) {
 	for _, ok := range []string{DefaultEndpoint, TestEndpoint + "/", "HTTPS://API.example.com:8443/x", "http://localhost:8080", "http://127.0.0.1", "http://[::1]:9"} {
-		if err := CheckEndpoint(ok); err != nil {
-			t.Errorf("%s: %v", ok, err)
+		for _, check := range []func(string) error{CheckEndpoint, CheckIssuer} {
+			if err := check(ok); err != nil {
+				t.Errorf("%s: %v", ok, err)
+			}
 		}
 	}
 	for _, bad := range []string{"", "api.developer.privasys.org", "http://api.developer.privasys.org", "http://api.example.com", "http://localhost.example.com",
 		"https://", "ftp://x", "https://user:hunter2@api.example.com", "://"} {
-		if err := CheckEndpoint(bad); err == nil || strings.Contains(err.Error(), "hunter2") {
-			t.Errorf("%q: %v", bad, err)
+		for _, check := range []func(string) error{CheckEndpoint, CheckIssuer} {
+			if err := check(bad); err == nil || strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("%q: %v", bad, err)
+			}
 		}
 	}
 }

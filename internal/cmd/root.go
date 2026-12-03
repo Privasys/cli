@@ -142,11 +142,11 @@ func loadEnv(cmd *cobra.Command) (*Env, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkPlatform(cmd, cfg); err != nil {
-		return nil, err
-	}
 	if v, _ := cmd.Flags().GetString("issuer"); v != "" {
 		cfg.Issuer = v
+	}
+	if err := checkPlatform(cmd, cfg); err != nil {
+		return nil, err
 	}
 	if v, _ := cmd.Flags().GetString("account"); v != "" {
 		cfg.Account = v

@@ -17,6 +17,7 @@ import (
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 
 	"github.com/Privasys/cli/internal/output"
+	"github.com/Privasys/cli/internal/idphttp"
 )
 
 // Pinned wallet holders (wire formats §13): a key whose rule for an operation
@@ -143,7 +144,7 @@ func FetchHolderRecord(ctx context.Context, issuer, bearer, holderID string) ([]
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := idphttp.Client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("read the holder record: %w", err)
 	}

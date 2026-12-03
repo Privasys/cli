@@ -326,7 +326,13 @@ func TestCheckPlatform(t *testing.T) {
 		{args: "apps list --endpoint http://api.example.com", audience: "mine", refused: "https"},
 		{args: "apps list --endpoint http://api.example.com", token: "given", refused: "https"},
 		{args: "apps list --endpoint api.example.com", audience: "mine", refused: "https"},
+		{args: "apps list --issuer https://id.example.com"},
+		{args: "auth login --issuer http://127.0.0.1:9000"},
+		{args: "auth login --issuer http://privasys.id", refused: "issuer"},
+		{args: "apps list --issuer http://id.example.com", token: "given", refused: "issuer"},
+		{args: "auth print-access-token --issuer privasys.id", refused: "issuer"},
 		// These never talk to a platform; config is how to put a bad one right.
+		{args: "config list --issuer http://id.example.com"},
 		{args: "config list --endpoint http://api.example.com"},
 		{args: "config set --endpoint http://api.example.com"},
 		{args: "version --endpoint http://api.example.com"},
@@ -366,8 +372,10 @@ func TestSavingACustomPlatform(t *testing.T) {
 		_, err := loadEnv(cmd)
 		return err
 	}
-	if err := run("config", "set", "endpoint", "http://api.example.com"); err == nil {
-		t.Error("an http endpoint was saved")
+	for _, key := range []string{"endpoint", "issuer"} {
+		if err := run("config", "set", key, "http://api.example.com"); err == nil {
+			t.Errorf("an http %s was saved", key)
+		}
 	}
 	if err := run("config", "set", "endpoint", custom); err != nil || list() == nil {
 		t.Errorf("endpoint alone: %v", err)
