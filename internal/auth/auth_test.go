@@ -213,7 +213,6 @@ func readCredsFile(t *testing.T) (string, error) {
 	return string(b), err
 }
 
-
 // Each platform has its own sign-in: a test-platform token never comes from
 // the production sign-in (the IdP refuses that refresh, and it must never be
 // asked), and the two are stored and refreshed apart.
@@ -231,7 +230,7 @@ func TestEachPlatformHasItsOwnSignIn(t *testing.T) {
 		})
 	}))
 	defer srv.Close()
-	defer SetPlatformAudience("")
+	defer SetPlatformAudience(PlatformAudience)
 
 	// Only a production sign-in: the test platform has none, and nothing is asked.
 	if err := Save(&Credential{Issuer: srv.URL, AccessToken: "prod-token",
@@ -265,7 +264,7 @@ func TestEachPlatformHasItsOwnSignIn(t *testing.T) {
 	}
 
 	// Production is untouched and served from its own cache.
-	SetPlatformAudience("")
+	SetPlatformAudience(PlatformAudience)
 	if tok, err := AccessToken(context.Background(), srv.URL); err != nil || tok != "prod-token" {
 		t.Errorf("production: %q, %v", tok, err)
 	}
@@ -305,5 +304,30 @@ func TestCredentialLockSerialises(t *testing.T) {
 	wg.Wait()
 	if maxInside != 1 {
 		t.Fatalf("%d holders at once", maxInside)
+	}
+}
+
+// With no audience there is no token: never production's by default.
+func TestNoAudienceNoToken(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv("PRIVASYS_CONFIG_DIR", t.TempDir())
+	t.Setenv("PRIVASYS_ACCESS_TOKEN", "")
+	t.Setenv("PRIVASYS_SERVICE_KEY", "")
+	if err := Save(&Credential{Issuer: "https://idp.example", AccessToken: "production", AccessExpiresAt: time.Now().Add(time.Hour), Platform: PlatformAudience}); err != nil {
+		t.Fatal(err)
+	}
+	SetPlatformAudience("")
+	defer SetPlatformAudience(PlatformAudience)
+	if tok, err := AccessToken(context.Background(), "https://idp.example"); tok != "" || !errors.Is(err, errNoAudience) {
+		t.Errorf("AccessToken: %q, %v", tok, err)
+	}
+	for _, aud := range []string{"", PlatformAudience, "attestation-server"} {
+		if tok, err := AccessTokenForAudience(context.Background(), "https://idp.example", aud); tok != "" || !errors.Is(err, errNoAudience) {
+			t.Errorf("AccessTokenForAudience(%q): %q, %v", aud, tok, err)
+		}
+	}
+	SetPlatformAudience(PlatformAudience)
+	if tok, err := AccessToken(context.Background(), "https://idp.example"); tok != "production" || err != nil {
+		t.Errorf("with the audience: %q, %v", tok, err)
 	}
 }

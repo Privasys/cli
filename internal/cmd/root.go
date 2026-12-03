@@ -6,6 +6,7 @@ package cmd
 
 import (
 	"context"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -100,6 +101,11 @@ func NewRoot() *cobra.Command {
 func Execute() {
 	installUserAgent()
 	root := NewRoot()
+	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], cobra.ShellCompRequestCmd) {
+		// Cobra says on stderr how a completion ended, for debugging. PowerShell
+		// lets it through to the line being typed.
+		root.SetErr(io.Discard)
+	}
 	err := checkSubcommand(root, os.Args[1:])
 	cmd := root
 	if err == nil {
@@ -134,6 +140,9 @@ func loadEnv(cmd *cobra.Command) (*Env, error) {
 
 	from, err := choosePlatform(cmd, cfg)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkPlatform(cmd, cfg); err != nil {
 		return nil, err
 	}
 	if v, _ := cmd.Flags().GetString("issuer"); v != "" {

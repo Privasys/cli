@@ -18,6 +18,7 @@ func TestEndpointResolution(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home) // Windows home
 	t.Setenv("PRIVASYS_ENDPOINT", "")
+	t.Setenv("PRIVASYS_AUDIENCE", "custom") // a custom environment needs one
 
 	cases := []struct {
 		name string

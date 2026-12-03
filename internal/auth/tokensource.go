@@ -27,6 +27,9 @@ func AccessToken(ctx context.Context, issuer string) (string, error) {
 		return t, nil
 	}
 	aud := CurrentPlatformAudience()
+	if aud == "" {
+		return "", errNoAudience
+	}
 
 	if sk := os.Getenv("PRIVASYS_SERVICE_KEY"); sk != "" {
 		k, err := loadServiceKeyFromEnv(sk)
@@ -160,6 +163,9 @@ func VaultTokenFor(ctx context.Context, issuer, audience string) (string, error)
 func AccessTokenForAudience(ctx context.Context, issuer, audience string) (string, error) {
 	if t := os.Getenv("PRIVASYS_ACCESS_TOKEN"); t != "" {
 		return t, nil
+	}
+	if audience == "" || CurrentPlatformAudience() == "" {
+		return "", errNoAudience
 	}
 	if sk := os.Getenv("PRIVASYS_SERVICE_KEY"); sk != "" {
 		k, err := loadServiceKeyFromEnv(sk)

@@ -26,7 +26,10 @@ func choosePlatform(cmd *cobra.Command, cfg *config.Configuration) (from string,
 	case prod && (test || endpoint != ""):
 		return "", usagef("--prod cannot be combined with --test or --endpoint: each names a platform")
 	case endpoint != "":
-		cfg.Endpoint = endpoint
+		cfg.UseEndpoint(endpoint)
+		if aud := os.Getenv("PRIVASYS_AUDIENCE"); aud != "" {
+			cfg.Audience = aud
+		}
 		return "", nil
 	case prod, test:
 		cfg.Endpoint = config.DefaultEndpoint
@@ -38,6 +41,38 @@ func choosePlatform(cmd *cobra.Command, cfg *config.Configuration) (from string,
 		return "PRIVASYS_ENDPOINT", nil
 	}
 	return "your saved configuration", nil
+}
+
+// checkPlatform refuses to go on when the CLI would have to send a token to an
+// address it should not, or does not know which token the platform takes. It
+// runs before any command that talks to a platform: those that do not (the
+// configuration among them, which is how to put it right) are left alone.
+func checkPlatform(cmd *cobra.Command, cfg *config.Configuration) error {
+	if !usesPlatform(cmd) {
+		return nil
+	}
+	if err := config.CheckEndpoint(cfg.Endpoint); err != nil {
+		return usagef("%v; nothing was sent", err)
+	}
+	// A token given for this run is sent as it is: there is none to ask for.
+	if cfg.PlatformAudience() == "" && os.Getenv("PRIVASYS_ACCESS_TOKEN") == "" {
+		return usagef("%s is not a Privasys platform, so the CLI does not know which token it takes; nothing was sent. "+
+			"Name its audience with PRIVASYS_AUDIENCE, or save both: `privasys config set endpoint %s`, then `privasys config set audience <audience>`",
+			cfg.Endpoint, cfg.Endpoint)
+	}
+	return nil
+}
+
+// usesPlatform is false for the commands that never talk to a platform.
+func usesPlatform(cmd *cobra.Command) bool {
+	for cmd.HasParent() && cmd.Parent().HasParent() {
+		cmd = cmd.Parent()
+	}
+	switch cmd.Name() {
+	case "config", "version", "update", "agents", "completion", "help":
+		return false
+	}
+	return true
 }
 
 // platformNote names the platform on stderr when it is not production, so a

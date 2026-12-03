@@ -45,37 +45,9 @@ type Configuration struct {
 	Account  string `yaml:"account,omitempty"`
 	Format   string `yaml:"format,omitempty"`
 	// Audience is the platform audience tokens are requested for, for a custom
-	// endpoint (empty means the production one). The two Privasys platforms each
-	// have their own, whatever is set here.
+	// endpoint, which needs one. The two Privasys platforms each have their own,
+	// whatever is set here (PlatformAudience).
 	Audience string `yaml:"audience,omitempty"`
-}
-
-// PlatformAudience is the audience the platform at Endpoint accepts. A Privasys
-// platform has exactly one: a configured audience cannot change it, so a token
-// for one platform is never asked for and sent to the other, however the
-// endpoint was chosen (a flag, the environment, the configuration).
-func (c *Configuration) PlatformAudience() string {
-	switch {
-	case IsTestEndpoint(c.Endpoint):
-		return TestAudience
-	case IsProduction(c.Endpoint) || c.Audience == "":
-		return DefaultAudience
-	}
-	return c.Audience
-}
-
-// IsProduction reports whether the endpoint is the production platform.
-func IsProduction(endpoint string) bool {
-	return strings.ToLower(strings.TrimRight(endpoint, "/")) == DefaultEndpoint
-}
-
-// IsTestEndpoint reports whether the endpoint is the Privasys test platform.
-func IsTestEndpoint(endpoint string) bool {
-	switch strings.ToLower(strings.TrimRight(endpoint, "/")) {
-	case TestEndpoint, legacyTestEndpoint:
-		return true
-	}
-	return false
 }
 
 // File is the whole config document.
@@ -170,7 +142,7 @@ func (f *File) Active() *Configuration {
 		c.Format = DefaultFormat
 	}
 	if v := os.Getenv("PRIVASYS_ENDPOINT"); v != "" {
-		c.Endpoint = v
+		c.UseEndpoint(v)
 	}
 	if v := os.Getenv("PRIVASYS_ISSUER"); v != "" {
 		c.Issuer = v
@@ -196,7 +168,10 @@ func (f *File) Set(key, value string) error {
 	}
 	switch strings.ToLower(key) {
 	case "endpoint":
-		c.Endpoint = value
+		if err := CheckEndpoint(value); err != nil {
+			return err
+		}
+		c.UseEndpoint(value)
 	case "issuer":
 		c.Issuer = value
 	case "account":

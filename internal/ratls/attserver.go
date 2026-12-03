@@ -4,10 +4,11 @@
 package ratls
 
 import (
-	"net"
 	"net/url"
 
 	rc "enclave-os-mini/clients/go/ratls"
+
+	"github.com/Privasys/cli/internal/config"
 )
 
 // PrivasysAttServer is the attestation server every quote is verified with
@@ -32,13 +33,8 @@ func QuoteVerification(server, token string) (*rc.QuoteVerificationConfig, error
 		return nil, Refused("no attestation server, so the enclave's quote cannot be verified; nothing was sent")
 	}
 	u, err := url.Parse(server)
-	if err != nil || u.Host == "" || u.User != nil || !(u.Scheme == "https" || u.Scheme == "http" && loopback(u.Hostname())) {
+	if err != nil || u.Host == "" || u.User != nil || !(u.Scheme == "https" || u.Scheme == "http" && config.Loopback(u.Hostname())) {
 		return nil, Refused("the attestation server must be an https URL (http only on localhost), not %q; nothing was sent", server)
 	}
 	return &rc.QuoteVerificationConfig{Endpoint: server}, nil
-}
-
-func loopback(host string) bool {
-	ip := net.ParseIP(host)
-	return host == "localhost" || ip != nil && ip.IsLoopback()
 }

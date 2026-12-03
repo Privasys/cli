@@ -209,6 +209,7 @@ func TestCompletionKeepsARotatedSignIn(t *testing.T) {
 	}))
 	defer platform.Close()
 	t.Setenv("PRIVASYS_ENDPOINT", platform.URL)
+	t.Setenv("PRIVASYS_AUDIENCE", config.DefaultAudience)
 	t.Setenv("PRIVASYS_ISSUER", idp.URL)
 	auth.SetPlatformAudience(config.DefaultAudience)
 	if err := auth.Save(&auth.Credential{Issuer: idp.URL, ClientID: auth.ClientID, AccessToken: "old-access", RefreshToken: "old-refresh",
@@ -263,8 +264,9 @@ func TestChoosePlatform(t *testing.T) {
 		// A platform brings its own audience: never one platform's token to the other.
 		{args: "--prod", endpoint: config.DefaultEndpoint, aud: config.DefaultAudience},
 		{args: "--test", endpoint: config.TestEndpoint, aud: config.TestAudience},
-		{args: "--endpoint " + custom, endpoint: custom, aud: "saved-audience"},
-		{args: "--test --endpoint " + custom, endpoint: custom, aud: "saved-audience"},
+		// A saved audience is for the saved endpoint, not for one typed here.
+		{args: "--endpoint " + custom, endpoint: custom, aud: ""},
+		{args: "--test --endpoint " + custom, endpoint: custom, aud: ""},
 		{args: "", env: custom, endpoint: config.TestEndpoint, aud: config.TestAudience, from: "PRIVASYS_ENDPOINT"},
 		{args: "--prod", env: custom, endpoint: config.DefaultEndpoint, aud: config.DefaultAudience},
 		{args: "--prod --test", refused: true},
@@ -299,6 +301,88 @@ func TestNoInputFromTheEnvironment(t *testing.T) {
 			t.Errorf("PRIVASYS_NO_INPUT=%q: %v (%v)", value, env.NoInput, err)
 		}
 	}
+}
+
+// Before a token goes anywhere: the address is safe to send one to, and the CLI
+// knows which one it takes.
+func TestCheckPlatform(t *testing.T) {
+	t.Setenv("PRIVASYS_CONFIG_DIR", t.TempDir())
+	t.Setenv("PRIVASYS_ENDPOINT", "")
+	for _, c := range []struct {
+		args, audience, token, refused string
+	}{
+		{args: "apps list"},
+		{args: "apps list --test"},
+		{args: "apps list --endpoint https://api.developer.test.privasys.org:443"},
+		{args: "apps list --endpoint https://api.example.com", refused: "PRIVASYS_AUDIENCE"},
+		{args: "auth login --endpoint https://api.example.com", refused: "PRIVASYS_AUDIENCE"},
+		{args: "auth logout --endpoint https://api.example.com", refused: "PRIVASYS_AUDIENCE"},
+		{args: "auth print-access-token --endpoint https://api.example.com", refused: "PRIVASYS_AUDIENCE"},
+		{args: "mcp serve --endpoint https://api.example.com", refused: "PRIVASYS_AUDIENCE"},
+		{args: "apps list --endpoint https://api.example.com", audience: "mine"},
+		{args: "apps list --endpoint https://api.example.com", token: "given"},
+		{args: "apps list --endpoint http://localhost:8080", audience: "mine"},
+		{args: "apps list --endpoint http://api.developer.privasys.org", refused: "https"},
+		{args: "apps list --endpoint http://api.example.com", audience: "mine", refused: "https"},
+		{args: "apps list --endpoint http://api.example.com", token: "given", refused: "https"},
+		{args: "apps list --endpoint api.example.com", audience: "mine", refused: "https"},
+		// These never talk to a platform; config is how to put a bad one right.
+		{args: "config list --endpoint http://api.example.com"},
+		{args: "config set --endpoint http://api.example.com"},
+		{args: "version --endpoint http://api.example.com"},
+	} {
+		t.Setenv("PRIVASYS_AUDIENCE", c.audience)
+		t.Setenv("PRIVASYS_ACCESS_TOKEN", c.token)
+		cmd, rest, err := NewRoot().Find(strings.Fields(c.args))
+		if err == nil {
+			err = cmd.ParseFlags(rest)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = loadEnv(cmd)
+		var usage *usageError
+		if c.refused == "" && err != nil || c.refused != "" && (!errors.As(err, &usage) || !strings.Contains(err.Error(), c.refused) || !strings.Contains(err.Error(), "nothing was sent")) {
+			t.Errorf("%s (audience %q, token %q): %v", c.args, c.audience, c.token, err)
+		}
+	}
+	auth.SetPlatformAudience(config.DefaultAudience)
+}
+
+// The message's own advice works: save the endpoint, then its audience.
+func TestSavingACustomPlatform(t *testing.T) {
+	const custom = "https://api.example.com"
+	t.Setenv("PRIVASYS_CONFIG_DIR", t.TempDir())
+	for _, v := range []string{"PRIVASYS_ENDPOINT", "PRIVASYS_AUDIENCE", "PRIVASYS_ACCESS_TOKEN"} {
+		t.Setenv(v, "")
+	}
+	run := func(args ...string) error {
+		root := NewRoot()
+		root.SetArgs(args)
+		return root.Execute()
+	}
+	list := func() error {
+		cmd, _, _ := NewRoot().Find([]string{"apps", "list"})
+		_, err := loadEnv(cmd)
+		return err
+	}
+	if err := run("config", "set", "endpoint", "http://api.example.com"); err == nil {
+		t.Error("an http endpoint was saved")
+	}
+	if err := run("config", "set", "endpoint", custom); err != nil || list() == nil {
+		t.Errorf("endpoint alone: %v", err)
+	}
+	if err := run("config", "set", "audience", "mine"); err != nil || list() != nil {
+		t.Errorf("endpoint and audience: %v, %v", err, list())
+	}
+	// Back to production: the custom audience does not come along.
+	if err := run("config", "set", "endpoint", config.DefaultEndpoint); err != nil || list() != nil {
+		t.Errorf("production again: %v", err)
+	}
+	if f, _ := config.Load(); f.Active().Audience != "" || f.Active().PlatformAudience() != config.DefaultAudience {
+		t.Errorf("saved = %+v", f.Active())
+	}
+	auth.SetPlatformAudience(config.DefaultAudience)
 }
 
 func TestPlatformLabel(t *testing.T) {

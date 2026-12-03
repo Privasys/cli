@@ -14,7 +14,7 @@ func TestPlatformAudienceFollowsTheEndpoint(t *testing.T) {
 		{Configuration{Endpoint: TestEndpoint}, TestAudience},
 		{Configuration{Endpoint: TestEndpoint + "/"}, TestAudience},
 		{Configuration{Endpoint: "https://api-test.developer.privasys.org"}, TestAudience},
-		{Configuration{Endpoint: "https://api.example.org"}, DefaultAudience},
+		{Configuration{Endpoint: "https://api.example.org"}, ""},
 		{Configuration{Endpoint: "https://api.example.org", Audience: "custom"}, "custom"},
 	}
 	for _, c := range cases {

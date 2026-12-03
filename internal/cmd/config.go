@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -29,7 +30,13 @@ func newConfigCmd() *cobra.Command {
 				if err := env.File.Set(args[0], args[1]); err != nil {
 					return err
 				}
-				return emitDone(cmd, env, map[string]interface{}{"status": "set", "key": args[0], "value": args[1]}, "Set %s = %s", args[0], args[1])
+				if err := emitDone(cmd, env, map[string]interface{}{"status": "set", "key": args[0], "value": args[1]}, "Set %s = %s", args[0], args[1]); err != nil {
+					return err
+				}
+				if saved := env.File.Configurations[env.File.Current]; strings.EqualFold(args[0], "endpoint") && saved.PlatformAudience() == "" && !env.Quiet {
+					fmt.Fprintln(cmd.ErrOrStderr(), "This is not a Privasys platform: save its audience too, with `privasys config set audience <audience>`.")
+				}
+				return nil
 			},
 		},
 		&cobra.Command{
@@ -62,6 +69,7 @@ func newConfigCmd() *cobra.Command {
 					"endpoint": env.Cfg.Endpoint,
 					"issuer":   env.Cfg.Issuer,
 					"account":  env.Cfg.Account,
+					"audience": env.Cfg.PlatformAudience(),
 					"format":   env.Format,
 				}
 				return output.Emit(env.Format, view, func() output.Table {
@@ -71,6 +79,7 @@ func newConfigCmd() *cobra.Command {
 							{"endpoint", env.Cfg.Endpoint},
 							{"issuer", env.Cfg.Issuer},
 							{"account", env.Cfg.Account},
+							{"audience", env.Cfg.PlatformAudience()},
 							{"format", env.Format},
 						},
 					}

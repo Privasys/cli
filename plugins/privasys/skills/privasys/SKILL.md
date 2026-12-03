@@ -240,7 +240,8 @@ REST facade** over a vault (CLI only) so non-CLI clients use the vHSM unchanged.
 - A fresh CLI talks to **production**, but a saved configuration or
   `PRIVASYS_ENDPOINT` can point a bare command elsewhere. So name the platform on
   every command: `--prod` (CLI v0.72 or later) or `--test`, or `--endpoint <url>`
-  for a custom one. `privasys config list` shows what a bare command would use.
+  for a custom one, which also needs `PRIVASYS_AUDIENCE` (CLI v0.74 or later refuses
+  without it: ask the human for the value, never guess one). `privasys config list` shows what a bare command would use.
   Never assume the platform before a command that changes or deletes something.
 - `--account <id>` (or the `account` config key) acts in another account the
   user belongs to. Since CLI v0.59.0 it takes effect; older CLIs ignored it and

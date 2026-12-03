@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/url"
 	"time"
@@ -31,13 +32,14 @@ const VaultAudience = config.DefaultAudience
 // platformAudience is the audience this run's platform tokens carry.
 var platformAudience = PlatformAudience
 
-// SetPlatformAudience selects the platform audience for this run.
-func SetPlatformAudience(aud string) {
-	if aud == "" {
-		aud = PlatformAudience
-	}
-	platformAudience = aud
-}
+// SetPlatformAudience selects the platform audience for this run. "" means
+// nobody said which platform this is: no token is then given (errNoAudience),
+// never one for a default platform.
+func SetPlatformAudience(aud string) { platformAudience = aud }
+
+// errNoAudience is the last line of defence: commands refuse earlier, and in
+// words that say what to do.
+var errNoAudience = errors.New("no audience is known for this platform, so no token was asked for")
 
 // CurrentPlatformAudience is the audience this run's platform tokens carry.
 func CurrentPlatformAudience() string { return platformAudience }
