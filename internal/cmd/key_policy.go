@@ -196,6 +196,9 @@ func directKeyPolicyChange(cmd *cobra.Command, env *Env, client *api.Client, han
 	if err != nil {
 		return err
 	}
+	if err := home.mayChange(); err != nil {
+		return err
+	}
 	dir, audience, vaultTok, members := home.dir, home.audience, home.vaultTok, home.members
 	canon := secrets.VaultCanonicaliser(dir, vaultTok, attTok)
 	plan, err := secrets.PlanDirectChange(ctx, members, expect, canon)
@@ -321,6 +324,16 @@ type keyHome struct {
 	// skipped says why an earlier constellation could not be read. The key may
 	// be there too.
 	skipped []string
+}
+
+// mayChange refuses a change when an earlier constellation could not be read:
+// the key in use may be there, and only its old copy would change.
+func (h *keyHome) mayChange() error {
+	if len(h.skipped) == 0 {
+		return nil
+	}
+	return fmt.Errorf("nothing was changed: the key was found on %s, but it may also be on a constellation that could not be read (%s); try again when it answers",
+		h.dir.Name, strings.Join(h.skipped, "; "))
 }
 
 // findKeyVaults finds the live constellation holding handle, where every

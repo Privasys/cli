@@ -80,6 +80,9 @@ func TestKeyPolicyShowNamesTheOldCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := home.mayChange(); err == nil || !strings.Contains(err.Error(), "nothing was changed") || !strings.Contains(err.Error(), "timeout") {
+		t.Errorf("a change went to the old copy: %v", err)
+	}
 	var warned strings.Builder
 	warnKeyHome(&warned, home)
 	for _, want := range []string{"new: read the policy on 192.0.2.1:1: timeout", "copy on old, which is NOT the active"} {
@@ -98,7 +101,7 @@ func TestKeyPolicyShowNamesTheOldCopy(t *testing.T) {
 		}
 		return old(), nil
 	})
-	if err != nil || len(home.skipped) != 0 || home.active {
+	if err != nil || len(home.skipped) != 0 || home.active || home.mayChange() != nil {
 		t.Errorf("a key only on the old one: %+v %v", home, err)
 	}
 }
