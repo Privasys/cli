@@ -65,6 +65,12 @@ func GeneratePKCE() (verifier, challenge string) {
 	return
 }
 
+// idpClient bounds a request to the identity provider. A refresh holds the lock
+// on the stored sign-ins, so one that never ended would stop every other
+// command; the limit is long, because a refresh given up after the provider
+// answered costs the user a new sign-in.
+var idpClient = &http.Client{Timeout: time.Minute}
+
 func postForm(ctx context.Context, endpoint string, form url.Values, out interface{}) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -72,7 +78,7 @@ func postForm(ctx context.Context, endpoint string, form url.Values, out interfa
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := idpClient.Do(req)
 	if err != nil {
 		return err
 	}

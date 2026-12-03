@@ -4,13 +4,21 @@
 package cmd
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/zalando/go-keyring"
 
+	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/config"
 )
 
@@ -163,6 +171,72 @@ func TestCompletionWithoutASignIn(t *testing.T) {
 	}
 }
 
+// A slow identity provider never costs the sign-in: the refresh is not under
+// the listing's deadline, so the rotated token is saved and then used.
+func TestCompletionKeepsARotatedSignIn(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv("PRIVASYS_CONFIG_DIR", t.TempDir())
+	t.Setenv("PRIVASYS_ACCESS_TOKEN", "")
+	t.Setenv("PRIVASYS_SERVICE_KEY", "")
+	saved := completionTimeout
+	completionTimeout = 200 * time.Millisecond
+	defer func() { completionTimeout = saved }()
+
+	var refreshes atomic.Int32
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.FormValue("refresh_token") != "old-refresh" {
+			t.Errorf("refresh with %q", r.FormValue("refresh_token"))
+		}
+		refreshes.Add(1)
+		time.Sleep(3 * completionTimeout) // spent already, answered late
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 900})
+	}))
+	defer idp.Close()
+	var slowList atomic.Bool
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer new-access" {
+			t.Errorf("listed with %q", r.Header.Get("Authorization"))
+		}
+		if slowList.Load() {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]string{{"name": "my-app"}})
+	}))
+	defer platform.Close()
+	t.Setenv("PRIVASYS_ENDPOINT", platform.URL)
+	t.Setenv("PRIVASYS_ISSUER", idp.URL)
+	auth.SetPlatformAudience(config.DefaultAudience)
+	if err := auth.Save(&auth.Credential{Issuer: idp.URL, ClientID: auth.ClientID, AccessToken: "old-access", RefreshToken: "old-refresh",
+		AccessExpiresAt: time.Now().Add(-time.Hour), Platform: config.DefaultAudience}); err != nil {
+		t.Fatal(err)
+	}
+
+	c, _, _ := NewRoot().Find([]string{"apps", "logs"})
+	if got, _ := c.ValidArgsFunction(c, nil, ""); !reflect.DeepEqual(got, []string{"my-app"}) {
+		t.Errorf("offered %q", got)
+	}
+	// The stored sign-in is the new one: the next command needs no refresh.
+	if tok, err := auth.AccessToken(context.Background(), idp.URL); err != nil || tok != "new-access" || refreshes.Load() != 1 {
+		t.Errorf("stored sign-in: %q, %v, %d refreshes", tok, err, refreshes.Load())
+	}
+	if cred, err := auth.LoadFor(idp.URL, config.DefaultAudience); err != nil || cred.RefreshToken != "new-refresh" {
+		t.Errorf("the rotated refresh token was not saved (%v)", err)
+	}
+
+	// The list is still hurried.
+	slowList.Store(true)
+	c, _, _ = NewRoot().Find([]string{"apps", "logs"})
+	start := time.Now()
+	if got, _ := c.ValidArgsFunction(c, nil, ""); len(got) != 0 || time.Since(start) > 3*time.Second {
+		t.Errorf("a slow list: %q after %v", got, time.Since(start))
+	}
+}
+
 // A name a shell could evaluate is never offered, and a description is one
 // clean line.
 func TestOffer(t *testing.T) {
@@ -185,13 +259,13 @@ func TestChoosePlatform(t *testing.T) {
 		from          string
 		refused       bool
 	}{
-		{args: "", endpoint: config.TestEndpoint, aud: "saved-audience", from: "your saved configuration"},
-		// A preset brings its own audience: never one platform's token to the other.
+		{args: "", endpoint: config.TestEndpoint, aud: config.TestAudience, from: "your saved configuration"},
+		// A platform brings its own audience: never one platform's token to the other.
 		{args: "--prod", endpoint: config.DefaultEndpoint, aud: config.DefaultAudience},
 		{args: "--test", endpoint: config.TestEndpoint, aud: config.TestAudience},
 		{args: "--endpoint " + custom, endpoint: custom, aud: "saved-audience"},
 		{args: "--test --endpoint " + custom, endpoint: custom, aud: "saved-audience"},
-		{args: "", env: custom, endpoint: config.TestEndpoint, aud: "saved-audience", from: "PRIVASYS_ENDPOINT"},
+		{args: "", env: custom, endpoint: config.TestEndpoint, aud: config.TestAudience, from: "PRIVASYS_ENDPOINT"},
 		{args: "--prod", env: custom, endpoint: config.DefaultEndpoint, aud: config.DefaultAudience},
 		{args: "--prod --test", refused: true},
 		{args: "--prod --endpoint " + custom, refused: true},

@@ -33,9 +33,6 @@ func choosePlatform(cmd *cobra.Command, cfg *config.Configuration) (from string,
 		if test {
 			cfg.Endpoint = config.TestEndpoint
 		}
-		// A configured audience belongs to the configured endpoint. Keeping it
-		// would ask for one platform's token and send it to the other.
-		cfg.Audience = ""
 		return "", nil
 	case os.Getenv("PRIVASYS_ENDPOINT") != "":
 		return "PRIVASYS_ENDPOINT", nil

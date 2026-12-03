@@ -44,21 +44,24 @@ type Configuration struct {
 	Issuer   string `yaml:"issuer"`
 	Account  string `yaml:"account,omitempty"`
 	Format   string `yaml:"format,omitempty"`
-	// Audience is the platform audience tokens are requested for. Empty means
-	// the one that goes with the endpoint: the test audience for the test
-	// endpoint, the production one otherwise.
+	// Audience is the platform audience tokens are requested for, for a custom
+	// endpoint (empty means the production one). The two Privasys platforms each
+	// have their own, whatever is set here.
 	Audience string `yaml:"audience,omitempty"`
 }
 
-// PlatformAudience is the audience the platform at Endpoint accepts.
+// PlatformAudience is the audience the platform at Endpoint accepts. A Privasys
+// platform has exactly one: a configured audience cannot change it, so a token
+// for one platform is never asked for and sent to the other, however the
+// endpoint was chosen (a flag, the environment, the configuration).
 func (c *Configuration) PlatformAudience() string {
-	if c.Audience != "" {
-		return c.Audience
-	}
-	if IsTestEndpoint(c.Endpoint) {
+	switch {
+	case IsTestEndpoint(c.Endpoint):
 		return TestAudience
+	case IsProduction(c.Endpoint) || c.Audience == "":
+		return DefaultAudience
 	}
-	return DefaultAudience
+	return c.Audience
 }
 
 // IsProduction reports whether the endpoint is the production platform.

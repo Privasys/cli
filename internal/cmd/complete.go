@@ -45,8 +45,8 @@ func named(list []map[string]interface{}, err error) func(value, description str
 	}
 }
 
-// completionTimeout bounds what a press of TAB may wait for.
-const completionTimeout = 4 * time.Second
+// completionTimeout bounds how long a press of TAB waits for the list.
+var completionTimeout = 4 * time.Second
 
 // addCompletion gives every command the completion of its placeholders.
 func addCompletion(root *cobra.Command) {
@@ -88,17 +88,18 @@ func completeNames(cmd *cobra.Command, list func(context.Context, *api.Client) (
 	if err != nil {
 		return nil
 	}
-	parent := cmd.Context()
-	if parent == nil {
-		parent = context.Background()
+	if cmd.Context() == nil {
+		cmd.SetContext(context.Background())
 	}
-	ctx, cancel := context.WithTimeout(parent, completionTimeout)
-	defer cancel()
-	cmd.SetContext(ctx)
+	// The sign-in may be refreshed here, and the identity provider spends the
+	// old token as it answers. Giving up before the new one is saved would sign
+	// the user out, so only the listing is hurried.
 	client, err := apiClient(cmd, env)
 	if err != nil {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(cmd.Context(), completionTimeout)
+	defer cancel()
 	values, err := list(ctx, client)
 	if err != nil {
 		return nil
