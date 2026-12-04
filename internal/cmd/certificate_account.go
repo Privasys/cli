@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -74,7 +75,8 @@ func (c *certAccount) accept(domains []string) error {
 	if namesAll(c.named, domains) {
 		return nil
 	}
-	if c.env.NoInput || !stdoutIsTTY() {
+	// Stdin too: a person answers this, not a piped `yes`.
+	if c.env.NoInput || !stdoutIsTTY() || !isTTY(os.Stdin) {
 		return &certAccountError{domains}
 	}
 	ok, err := confirm(c.cmd, c.env, "Go on with a new certificate account for these domains?")

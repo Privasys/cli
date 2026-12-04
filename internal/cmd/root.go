@@ -122,8 +122,10 @@ func Execute() {
 var noteOnce sync.Once
 
 // stdoutIsTTY reports whether stdout is an interactive terminal.
-func stdoutIsTTY() bool {
-	fi, err := os.Stdout.Stat()
+func stdoutIsTTY() bool { return isTTY(os.Stdout) }
+
+func isTTY(f *os.File) bool {
+	fi, err := f.Stat()
 	if err != nil {
 		return false
 	}
