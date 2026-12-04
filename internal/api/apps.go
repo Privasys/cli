@@ -459,11 +459,12 @@ func (c *Client) RevokeProfile(ctx context.Context, id, versionID string, pendin
 // data: it provisions a new key generation, re-keys the running container's
 // LUKS keyslots online, advances the key handle, and retires the old
 // generation. enclaveID is the enclave the app currently runs on. Owner-only.
-func (c *Client) RotateKey(ctx context.Context, id, versionID, enclaveID string) (map[string]interface{}, error) {
+// acceptNewCertAccount: see NewCertificateAccountDomains.
+func (c *Client) RotateKey(ctx context.Context, id, versionID, enclaveID string, acceptNewCertAccount bool) (map[string]interface{}, error) {
 	var out map[string]interface{}
 	if err := c.do(ctx, http.MethodPost,
 		"/api/v1/apps/"+id+"/versions/"+versionID+"/rotate-key",
-		map[string]string{"enclave_id": enclaveID}, &out); err != nil {
+		acceptCertificateAccount(map[string]interface{}{"enclave_id": enclaveID}, acceptNewCertAccount), &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -472,8 +473,9 @@ func (c *Client) RotateKey(ctx context.Context, id, versionID, enclaveID string)
 // MigrateConstellation moves the app's vault-backed volume key onto a new
 // constellation without re-encrypting data (graceful vault rotation). Empty
 // targetConstellationID = the active constellation. Owner-only.
-func (c *Client) MigrateConstellation(ctx context.Context, id, targetConstellationID string) (map[string]interface{}, error) {
-	body := map[string]string{}
+// acceptNewCertAccount: see NewCertificateAccountDomains.
+func (c *Client) MigrateConstellation(ctx context.Context, id, targetConstellationID string, acceptNewCertAccount bool) (map[string]interface{}, error) {
+	body := acceptCertificateAccount(map[string]interface{}{}, acceptNewCertAccount)
 	if targetConstellationID != "" {
 		body["target_constellation_id"] = targetConstellationID
 	}

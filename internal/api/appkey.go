@@ -35,10 +35,11 @@ type AppKeyRotateGrant struct {
 
 // RotateAppKeyGrant asks for the creation grant of the app key's next
 // generation (bound to this client's holder-of-key leaf, cnf).
-func (c *Client) RotateAppKeyGrant(ctx context.Context, appID, cnf string) (*AppKeyRotateGrant, error) {
+// acceptNewCertAccount: see NewCertificateAccountDomains.
+func (c *Client) RotateAppKeyGrant(ctx context.Context, appID, cnf string, acceptNewCertAccount bool) (*AppKeyRotateGrant, error) {
 	var out AppKeyRotateGrant
 	if err := c.do(ctx, http.MethodPost, "/api/v1/apps/"+url.PathEscape(appID)+"/key/rotate",
-		map[string]interface{}{"cnf_x5t_s256": cnf}, &out); err != nil {
+		acceptCertificateAccount(map[string]interface{}{"cnf_x5t_s256": cnf}, acceptNewCertAccount), &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

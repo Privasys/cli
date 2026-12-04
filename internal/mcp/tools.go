@@ -1250,7 +1250,7 @@ func (s *Server) registerTools() {
 		},
 		{
 			Name:        "apps_rotate_key",
-			Description: "Rotate a vault-backed app's data encryption key (key hygiene, NOT an upgrade). The app keeps running and data is never re-encrypted: the platform provisions a new key generation, re-keys the running volume online, advances the key handle, and retires the old generation. Owner-only. Surface the resulting old→new key handles to a human; the app must be running on the target enclave. On a key whose vaults require the owner's approval, the answer carries delete_approval and a 'next' note: deleting the old key needs the owner's tap in the Privasys Wallet, which you cannot give, so ask them to run `privasys apps rotate-key` in a terminal, or leave the old key to expire.",
+			Description: "Rotate a vault-backed app's data encryption key (key hygiene, NOT an upgrade). The app keeps running and data is never re-encrypted: the platform provisions a new key generation, re-keys the running volume online, advances the key handle, and retires the old generation. Owner-only. Surface the resulting old→new key handles to a human; the app must be running on the target enclave. On a key whose vaults require the owner's approval, the answer carries delete_approval and a 'next' note: deleting the old key needs the owner's tap in the Privasys Wallet, which you cannot give, so ask them to run `privasys apps rotate-key` in a terminal, or leave the old key to expire. " + certAccountNote,
 			Schema: obj(map[string]interface{}{
 				"app_id":  strProp("the app id"),
 				"version": strProp("the running version id (default: the version the app's active deployment runs)"),
@@ -1279,7 +1279,7 @@ func (s *Server) registerTools() {
 					}
 					enc, _ = encs[0]["id"].(string)
 				}
-				return withDeleteApprovalNote(d.Client.RotateKey(ctx, id, vid, enc))
+				return keyChangeAnswer(d.Client.RotateKey(ctx, id, vid, enc, false))
 			},
 		},
 		{
@@ -1308,7 +1308,7 @@ func (s *Server) registerTools() {
 		},
 		{
 			Name:        "apps_migrate_constellation",
-			Description: "Migrate a vault-backed app's data key to a different vault constellation (advanced ops, e.g. region change). Owner-only. Surface the target to a human before running. As with apps_rotate_key, deleting the old key afterwards may need the owner's wallet approval (see the answer's 'next' note).",
+			Description: "Migrate a vault-backed app's data key to a different vault constellation (advanced ops, e.g. region change). Owner-only. Surface the target to a human before running. As with apps_rotate_key, deleting the old key afterwards may need the owner's wallet approval (see the answer's 'next' note). " + certAccountNote,
 			Schema: obj(map[string]interface{}{
 				"app_id": strProp("the app id"),
 				"target": strProp("the target constellation id"),
@@ -1322,7 +1322,7 @@ func (s *Server) registerTools() {
 				if err != nil {
 					return nil, err
 				}
-				return withDeleteApprovalNote(d.Client.MigrateConstellation(ctx, id, target))
+				return keyChangeAnswer(d.Client.MigrateConstellation(ctx, id, target, false))
 			},
 		},
 		{
@@ -1663,11 +1663,21 @@ func mcpVaultTokens(d Deps) secrets.TokenFor {
 	}
 }
 
-// withDeleteApprovalNote explains a rotation or migration answer's
-// delete_approval to the agent, which cannot give it: the old key is deleted
-// only with the owner's approval in the Privasys Wallet (the CLI command does
-// that), and otherwise stops being served when it expires.
-func withDeleteApprovalNote(res map[string]interface{}, err error) (interface{}, error) {
+// certAccountNote: these tools never send the acceptance, so an agent cannot
+// give it through them.
+const certAccountNote = "For an app with its own domains this is refused, with nothing changed: the new key gives them a new certificate account, " +
+	"which only a person can accept, with the CLI. Show them the domains and the effect the refusal names; never accept for them."
+
+// keyChangeAnswer explains to the agent what only the owner can give a rotation
+// or a migration. A new certificate account is accepted in the CLI. A
+// delete_approval is given in the Privasys Wallet (the CLI command asks for
+// it); without it the old key stops being served when it expires.
+func keyChangeAnswer(res map[string]interface{}, err error) (interface{}, error) {
+	if domains, ok := api.NewCertificateAccountDomains(err); ok {
+		return nil, fmt.Errorf("nothing was changed: the new key would give the app a new certificate account, from its next restart, for %s. "+
+			"Where a CAA record pins the account (accounturi), the certificate cannot be renewed until the record has the new value; the current one works until it expires. "+
+			"Only a person can accept this: ask the owner to run the same command in a terminal with the privasys CLI, which shows the domains and asks", strings.Join(domains, ", "))
+	}
 	if err != nil {
 		return res, err
 	}

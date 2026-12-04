@@ -825,6 +825,7 @@ func hasVersionSource(cmd *cobra.Command) bool {
 // newAppsRotateKeyCmd rotates a vault-backed app's volume encryption key.
 func newAppsRotateKeyCmd() *cobra.Command {
 	var enclaveID string
+	var certDomains []string
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "rotate-key <app> [version]",
@@ -838,7 +839,11 @@ generation.
 
 Use it on a schedule, or after a suspected exposure of a vault share. The app
 must be running on the target enclave (its live measurement is what the new key
-generation authorises).`,
+generation authorises).
+
+For an app with its own domains the new key also means a new certificate
+account. The command shows the domains and what that does, and asks;
+--accept-new-certificate-account names the domains to accept without a prompt.`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
@@ -877,7 +882,12 @@ generation authorises).`,
 					return fmt.Errorf("aborted")
 				}
 			}
-			res, err := client.RotateKey(ctx, appID, vid, enc)
+			var res map[string]interface{}
+			ca := certAccount{cmd: cmd, env: env, named: certDomains}
+			err = ca.change(func(accepted bool) (err error) {
+				res, err = client.RotateKey(ctx, appID, vid, enc, accepted)
+				return err
+			})
 			if err != nil {
 				return err
 			}
@@ -897,6 +907,7 @@ generation authorises).`,
 	}
 	cmd.Flags().StringVar(&enclaveID, "enclave", "", "enclave the app runs on (default: the only compatible one)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "rotate without an interactive confirmation")
+	addCertAccountFlag(cmd, &certDomains)
 	return cmd
 }
 
@@ -1074,6 +1085,7 @@ func shortDate(s string) string {
 // constellation without re-encrypting data (graceful vault rotation).
 func newAppsMigrateConstellationCmd() *cobra.Command {
 	var target string
+	var certDomains []string
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "migrate-constellation <app>",
@@ -1084,7 +1096,11 @@ The platform reserves a new key on the target constellation, re-keys the volume'
 LUKS slots from the old key to the new (both open the volume across the switch, so
 no failure can lock your data), advances the pointer, and retires the old key on
 the old constellation. The data on disk is never re-encrypted and the app keeps
-running. Defaults to the currently-active constellation.`,
+running. Defaults to the currently-active constellation.
+
+For an app with its own domains the new key also means a new certificate
+account. The command shows the domains and what that does, and asks;
+--accept-new-certificate-account names the domains to accept without a prompt.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
@@ -1108,7 +1124,12 @@ running. Defaults to the currently-active constellation.`,
 					return fmt.Errorf("aborted")
 				}
 			}
-			res, err := client.MigrateConstellation(cmd.Context(), appID, target)
+			var res map[string]interface{}
+			ca := certAccount{cmd: cmd, env: env, named: certDomains}
+			err = ca.change(func(accepted bool) (err error) {
+				res, err = client.MigrateConstellation(cmd.Context(), appID, target, accepted)
+				return err
+			})
 			if err != nil {
 				return err
 			}
@@ -1125,6 +1146,7 @@ running. Defaults to the currently-active constellation.`,
 	}
 	cmd.Flags().StringVar(&target, "to", "", "target constellation id (default: the active constellation)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "migrate without an interactive confirmation")
+	addCertAccountFlag(cmd, &certDomains)
 	return cmd
 }
 

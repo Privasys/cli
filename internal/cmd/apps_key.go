@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/secrets"
@@ -43,6 +44,7 @@ backups with stock kopia without Privasys at all.`,
 
 func newAppsKeyRotateCmd() *cobra.Command {
 	var out, fromFile string
+	var certDomains []string
 	cmd := &cobra.Command{
 		Use:   "rotate <app> (--out <new-key-file> | --from-file <new-key-file>)",
 		Short: "Rotate your app's key onto new material you hold",
@@ -54,7 +56,11 @@ new, opens with the new key afterwards.
 
 Keep the OLD key file too until the backups made before the rotation have aged
 out: a point-in-time view of the repository from before the rotation still
-needs it.`,
+needs it.
+
+For an app with its own domains the new key also means a new certificate
+account. The command shows the domains and what that does, and asks;
+--accept-new-certificate-account names the domains to accept without a prompt.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if (out == "") == (fromFile == "") {
@@ -89,13 +95,21 @@ needs it.`,
 			}
 			attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
 			var versionID, enclaveID string
+			granted := false
+			// One decision for both halves: a rotation must not stop between them.
+			ca := certAccount{cmd: cmd, env: env, named: certDomains}
 			res, err := secrets.CreateAppKeyInVault(ctx, secrets.VaultCreateParams{
 				Sub: sub, Secret: material, Exportable: true, AttToken: attTok,
 				MintGrant: func(ctx context.Context, cnf string) (string, secrets.VaultAddressing, error) {
-					r, err := client.RotateAppKeyGrant(ctx, appID, cnf)
+					var r *api.AppKeyRotateGrant
+					err := ca.change(func(accepted bool) (err error) {
+						r, err = client.RotateAppKeyGrant(ctx, appID, cnf, accepted)
+						return err
+					})
 					if err != nil {
 						return "", secrets.VaultAddressing{}, err
 					}
+					granted = true
 					versionID, enclaveID = r.VersionID, r.EnclaveID
 					return r.Grant, secrets.VaultAddressing{
 						Handle: r.Handle, Endpoints: r.Constellation.Endpoints,
@@ -105,15 +119,26 @@ needs it.`,
 				},
 			})
 			if err != nil {
+				if out != "" && !granted {
+					return fmt.Errorf("%w (the key written to %s was not sent to any vault: run this again with --from-file %s instead of --out, or delete the file)", err, out, out)
+				}
 				return err
 			}
 			if !env.Quiet {
 				output.Success(cmd.ErrOrStderr(), "Created the new key %s (%d/%d vaults, %s); re-wrapping the app onto it...",
 					res.Handle, res.Created, res.Total, keyFingerprint(material))
 			}
-			rot, err := client.RotateKey(ctx, appID, versionID, enclaveID)
+			var rot map[string]interface{}
+			err = ca.change(func(accepted bool) (err error) {
+				rot, err = client.RotateKey(ctx, appID, versionID, enclaveID, accepted)
+				return err
+			})
 			if err != nil {
-				return fmt.Errorf("the new key exists but the re-wrap failed (retry with `apps rotate-key %s %s --enclave %s`): %w", appID, versionID, enclaveID, err)
+				retry := fmt.Sprintf("apps rotate-key %s %s --enclave %s", appID, versionID, enclaveID)
+				if len(ca.accepted) > 0 {
+					retry += " " + certAccountArg(ca.accepted)
+				}
+				return fmt.Errorf("the new key exists but the re-wrap failed (retry with `%s`): %w", retry, err)
 			}
 			deleteOldKey(cmd, env, client, appID, rot)
 			return output.Emit(env.Format, rot, func() output.Table {
@@ -123,6 +148,7 @@ needs it.`,
 	}
 	cmd.Flags().StringVar(&out, "out", "", "generate the new key and write your copy to this file (must not exist)")
 	cmd.Flags().StringVar(&fromFile, "from-file", "", "bring the new key: a file holding the raw 32 bytes")
+	addCertAccountFlag(cmd, &certDomains)
 	return cmd
 }
 

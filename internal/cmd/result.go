@@ -57,7 +57,7 @@ func notFoundf(format string, a ...interface{}) error {
 // classify maps an error to its stable code (the "code" of a JSON error) and
 // process exit code, so scripts and agents can branch on the failure class.
 //
-//	1 error, usage, attestation_refused   3 not_authenticated   4 not_authorized   5 not_found
+//	1 error, usage, attestation_refused, new_certificate_account   3 not_authenticated   4 not_authorized   5 not_found
 //
 // A refusal to send to an enclave that could not be verified is 1, whatever
 // its message quotes (it may say an OID was "not found").
@@ -65,7 +65,10 @@ func classify(err error) (string, int) {
 	var usage *usageError
 	var missing *notFoundError
 	var status *api.StatusError
+	var account *certAccountError
 	switch {
+	case errors.As(err, &account):
+		return "new_certificate_account", 1
 	case errors.Is(err, ratls.ErrRefused):
 		return "attestation_refused", 1
 	case errors.As(err, &usage):

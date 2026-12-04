@@ -165,7 +165,7 @@ func TestLiveRotateKey(t *testing.T) {
 	before := pollExportAppDEK(t, ctx, client, issuer, sub, appID, 6*time.Minute)
 	t.Logf("DEK before rotation: %d bytes", len(before))
 
-	if _, err := client.RotateKey(ctx, appID, vid, enc); err != nil {
+	if _, err := client.RotateKey(ctx, appID, vid, enc, false); err != nil {
 		t.Fatalf("rotate-key: %v", err)
 	}
 	t.Logf("rotate-key requested; re-exporting")

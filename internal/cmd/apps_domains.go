@@ -70,7 +70,9 @@ func newAppsDomainsListCmd() *cobra.Command {
 }
 
 // showDomains is the list for a person: the platform's own name, the app's
-// hostnames, and the CAA record of each one that still needs it for direct mode.
+// hostnames, and the CAA record of each one the enclave has a certificate account
+// for. It is shown after the certificate is issued too: a new app key changes the
+// account, and the renewal then needs the new record.
 func showDomains(cmd *cobra.Command, env *Env, out map[string]interface{}) error {
 	rows := [][]string{{output.Str(out, "platform_host"), "live", "platform", ""}}
 	var records []string
@@ -79,7 +81,7 @@ func showDomains(cmd *cobra.Command, env *Env, out map[string]interface{}) error
 		m, _ := d.(map[string]interface{})
 		direct, _ := m["direct"].(map[string]interface{})
 		rows = append(rows, []string{output.Str(m, "hostname"), output.Str(m, "status"), output.Str(m, "mode"), output.Ago(output.Str(direct, "not_after"))})
-		if rec := output.Str(direct, "caa_record"); rec != "" && direct["issued"] != true {
+		if rec := output.Str(direct, "caa_record"); rec != "" {
 			records = append(records, output.Cell(rec))
 		}
 	}
@@ -89,7 +91,7 @@ func showDomains(cmd *cobra.Command, env *Env, out map[string]interface{}) error
 		return err
 	}
 	if len(records) > 0 {
-		fmt.Fprintln(cmd.OutOrStdout(), "\nDirect mode needs these CAA records:")
+		fmt.Fprintln(cmd.OutOrStdout(), "\nDirect mode needs these CAA records, also to renew the certificate:")
 		for _, r := range records {
 			fmt.Fprintln(cmd.OutOrStdout(), "  "+r)
 		}
