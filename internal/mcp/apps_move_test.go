@@ -24,6 +24,7 @@ func TestMCPAppsMove(t *testing.T) {
 	keyring.MockInit()
 	t.Setenv("PRIVASYS_CONFIG_DIR", t.TempDir())
 	var bodies []string
+	pending := false
 	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = w.Write([]byte(`{"accounts":[{"id":"acc-1","name":"Acme","slug":"acme","role":"admin"},{"id":"acc-2","name":"Other\u001b[2J","role":"member"}]}`))
@@ -31,7 +32,12 @@ func TestMCPAppsMove(t *testing.T) {
 		}
 		b, _ := io.ReadAll(r.Body)
 		bodies = append(bodies, r.URL.Path+" "+string(b))
-		_, _ = w.Write([]byte(`{"app":"app-1","billing_config":"not needed"}`))
+		if strings.Contains(string(b), "acc-1") && pending {
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"status":"pending","move":{"id":"m-1"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"moved","app":"app-1","billing_config":"not needed"}`))
 	}))
 	defer platform.Close()
 	srv := NewServer(func(ctx context.Context) (Deps, error) {
@@ -51,6 +57,11 @@ func TestMCPAppsMove(t *testing.T) {
 	}
 	if strings.Join(bodies, "|") != `/api/v1/apps/app-1/account {"account_id":"acc-1"}` {
 		t.Errorf("sent %q", bodies)
+	}
+	// Waiting for another admin: the agent is told it has not moved.
+	pending = true
+	if got := call("acme"); !strings.Contains(got, "Not moved yet") || !strings.Contains(got, "cannot confirm") {
+		t.Errorf("pending: %s", got)
 	}
 	bodies = nil
 	got := call("Other")

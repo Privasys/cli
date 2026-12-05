@@ -99,3 +99,25 @@ func AccountChoices(accounts []map[string]interface{}) string {
 	}
 	return strings.Join(s, ", ")
 }
+
+// PendingAppMove is the move of the app that waits for another admin of the
+// account it leaves, or nil.
+func (c *Client) PendingAppMove(ctx context.Context, appID string) (map[string]interface{}, error) {
+	var out struct {
+		Move map[string]interface{} `json:"move"`
+	}
+	if err := c.getJSON(ctx, "/api/v1/apps/"+url.PathEscape(appID)+"/account/move", &out); err != nil {
+		return nil, err
+	}
+	return out.Move, nil
+}
+
+// DecideAppMove confirms ("confirm") or cancels ("cancel") a waiting move.
+func (c *Client) DecideAppMove(ctx context.Context, appID, moveID, decision string) (map[string]interface{}, error) {
+	var out map[string]interface{}
+	if err := c.do(ctx, http.MethodPost, "/api/v1/apps/"+url.PathEscape(appID)+"/account/move/"+url.PathEscape(moveID)+"/"+decision,
+		map[string]string{}, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

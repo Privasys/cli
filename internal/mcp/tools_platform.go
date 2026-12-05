@@ -343,7 +343,8 @@ func platformTools() []tool {
 			Name: "apps_move",
 			Description: "Move an app to another account, which pays for it from then on (compute, storage, volumes, backups, AI use) and whose admins can manage it. Past charges stay with the account it leaves; the app keeps running, with its creator, team, keys, deployments and hostname. " +
 				"The caller must be an admin of both accounts, and the target's balance must not be empty. account is the target's id, short name or name among the caller's admin accounts; an unknown or shared one is refused with the list. " +
-				"Always name the target account to the human and get their confirmation first. A billing_config other than 'not needed' says what the running app was told about its billing.",
+				"Always name the target account to the human and get their confirmation first. A billing_config other than 'not needed' says what the running app was told about its billing. " +
+				"When the account the app leaves has other admins, the answer is status 'pending' and the app has NOT moved: another admin of that account must confirm it within 7 days, with the privasys CLI or in the portal. You cannot confirm it: tell the human who must.",
 			Schema: obj(map[string]interface{}{
 				"app_id":  strProp("the app id"),
 				"account": strProp("the account to move the app to: its id, short name or name"),
@@ -362,7 +363,12 @@ func platformTools() []tool {
 					return nil, err
 				}
 				idStr, _ := acc["id"].(string)
-				return d.Client.MoveApp(ctx, id, idStr)
+				res, err := d.Client.MoveApp(ctx, id, idStr)
+				if err == nil && res["status"] == "pending" {
+					res["next"] = "Not moved yet: another admin of the account the app leaves must confirm it, with " +
+						"privasys apps move <app> --confirm or in the portal. You cannot confirm it."
+				}
+				return res, err
 			},
 		},
 		{

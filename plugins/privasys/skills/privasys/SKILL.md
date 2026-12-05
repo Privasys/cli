@@ -192,7 +192,10 @@ subject), and `apps_owners_remove` manage who can access and manage an app.
 accounts pay for the app from then on, and gives its admins the app to manage.
 The caller must be an admin of both accounts. Past charges stay where they were;
 the app keeps running, with its team, keys and hostname. Name the target account
-to the human and get their go before calling it.
+to the human and get their go before calling it. When the account the app leaves
+has other admins, the answer is `pending`: the app has not moved until another
+admin of that account confirms it (`privasys apps move <app> --confirm`, or the
+portal) within 7 days. You cannot confirm it.
 
 ## Securing user data (the data-protection story)
 
