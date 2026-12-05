@@ -76,6 +76,8 @@ privasys apps configure my-app --data @settings.json`,
 privasys apps action my-app load_model --arg name=my-model`,
 	"privasys apps store-listing": `
 privasys apps store-listing my-app --description "What it does" --category "Developer Tools"`,
+	"privasys apps move": `
+privasys apps move my-app --to my-company`,
 	"privasys apps rename": `
 privasys apps rename my-app --title "My App"`,
 	"privasys apps owners add": `

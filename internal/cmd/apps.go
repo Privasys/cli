@@ -99,6 +99,7 @@ func newAppsCmd() *cobra.Command {
 		newAppsActionCmd(),
 		newAppsBuildsCmd(),
 		newAppsOwnersCmd(),
+		newAppsMoveCmd(),
 	)
 	return c
 }

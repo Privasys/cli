@@ -188,6 +188,12 @@ long-running server, so it is CLI only. See
 **Share access:** `apps_owners_list`, `apps_owners_add` (by the member's
 subject), and `apps_owners_remove` manage who can access and manage an app.
 
+**Move an app to another account:** `apps_move` makes another of the caller's
+accounts pay for the app from then on, and gives its admins the app to manage.
+The caller must be an admin of both accounts. Past charges stay where they were;
+the app keeps running, with its team, keys and hostname. Name the target account
+to the human and get their go before calling it.
+
 ## Securing user data (the data-protection story)
 
 - Encrypted storage is sealed with a **data key that belongs to the user**, generated inside the confidential hardware; the platform never sees it. See `references/data-protection.md`.

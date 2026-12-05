@@ -340,6 +340,32 @@ func platformTools() []tool {
 			},
 		},
 		{
+			Name: "apps_move",
+			Description: "Move an app to another account, which pays for it from then on (compute, storage, volumes, backups, AI use) and whose admins can manage it. Past charges stay with the account it leaves; the app keeps running, with its creator, team, keys, deployments and hostname. " +
+				"The caller must be an admin of both accounts, and the target's balance must not be empty. account is the target's id, short name or name among the caller's admin accounts; an unknown or shared one is refused with the list. " +
+				"Always name the target account to the human and get their confirmation first. A billing_config other than 'not needed' says what the running app was told about its billing.",
+			Schema: obj(map[string]interface{}{
+				"app_id":  strProp("the app id"),
+				"account": strProp("the account to move the app to: its id, short name or name"),
+			}, "app_id", "account"),
+			Handler: func(ctx context.Context, d Deps, args map[string]interface{}) (interface{}, error) {
+				id, err := requireStr(args, "app_id")
+				if err != nil {
+					return nil, err
+				}
+				account, err := requireStr(args, "account")
+				if err != nil {
+					return nil, err
+				}
+				acc, err := d.Client.AdminAccount(ctx, account)
+				if err != nil {
+					return nil, err
+				}
+				idStr, _ := acc["id"].(string)
+				return d.Client.MoveApp(ctx, id, idStr)
+			},
+		},
+		{
 			Name:        "apps_delete",
 			Description: "DESTRUCTIVE: delete an app. With with_volume it ALSO destroys the encrypted volume and all its data, and with with_backups all its restore points, irreversibly; without them the volume and backups are retained and still billed (message says what was kept). Always confirm with the human first.",
 			Schema: obj(map[string]interface{}{

@@ -54,6 +54,7 @@ var toolHints = map[string]hints{
 	"apps_describe":                  read("Show an app"),
 	"apps_create":                    write("Create an app", false),
 	"apps_rename":                    write("Rename an app", true),
+	"apps_move":                      destroy("Move an app to another account", true),
 	"apps_store_listing":             write("Set an app's store listing", true),
 	"apps_delete":                    destroy("Delete an app", false),
 	"apps_locations":                 read("List deploy locations"),
