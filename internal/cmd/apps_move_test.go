@@ -158,19 +158,20 @@ func TestAppsMoveThatWaits(t *testing.T) {
 		t.Errorf("--status: %v, %q", err, out)
 	}
 
-	// Confirm and cancel act on the move shown, by its id, and only when asked.
+	// A confirmation is a person's at a terminal: never --yes, --no-input or a
+	// pipe (the tests have no terminal). A cancel may be scripted, and acts on
+	// the move shown, by its id.
 	p.sent = nil
-	if _, _, err := runMove(t, "--confirm", "--no-input"); err == nil {
-		t.Error("confirmed without --yes")
+	for _, args := range [][]string{{"--confirm", "--yes"}, {"--confirm", "--no-input"}, {"--confirm"}} {
+		if _, _, err := runMove(t, args...); err == nil || !strings.Contains(err.Error(), "portal") {
+			t.Errorf("%v: %v", args, err)
+		}
 	}
-	_, stderr, err := runMove(t, "--confirm", "--yes")
+	_, stderr, err := runMove(t, "--cancel", "--yes")
 	if err != nil || !strings.Contains(stderr, `asked by "Ann"`) {
-		t.Errorf("--confirm: %v, %q", err, stderr)
+		t.Errorf("--cancel: %v, %q", err, stderr)
 	}
-	if _, _, err := runMove(t, "--cancel", "--yes"); err != nil {
-		t.Errorf("--cancel: %v", err)
-	}
-	if got := strings.Join(p.sent, ","); got != "confirm "+moveID+",cancel "+moveID {
+	if got := strings.Join(p.sent, ","); got != "cancel "+moveID {
 		t.Errorf("sent %s", got)
 	}
 

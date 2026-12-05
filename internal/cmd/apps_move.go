@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -36,8 +37,10 @@ be empty.
 
 When the account the app leaves has other admins, the move waits up to 7 days
 for one of them to confirm it, and the admins of both accounts are told.
---status shows the waiting move, --confirm confirms it (another admin than
-the one who asked) and --cancel cancels it.`,
+--status shows the waiting move, --confirm confirms it and --cancel cancels it.
+A confirmation is another admin than the one who asked, at a terminal: it is
+the one check between one admin and the account's app, so --yes does not give
+it, and neither does a script or an agent. The portal confirms it too.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			n := 0
@@ -94,7 +97,7 @@ the one who asked) and --cancel cancels it.`,
 	f.BoolVar(&status, "status", false, "show the move that waits for another admin's confirmation")
 	f.BoolVar(&confirmMove, "confirm", false, "confirm the waiting move (another admin than the one who asked)")
 	f.BoolVar(&cancel, "cancel", false, "cancel the waiting move")
-	f.BoolVar(&yes, "yes", false, "move, confirm or cancel without an interactive confirmation")
+	f.BoolVar(&yes, "yes", false, "move or cancel without an interactive confirmation (never confirms a waiting move)")
 	return cmd
 }
 
@@ -142,6 +145,9 @@ func decideMove(cmd *cobra.Command, env *Env, client *api.Client, appID, app str
 	}
 	if m == nil {
 		return notFoundf("no move of %s waits for confirmation", output.Cell(app))
+	}
+	if confirmMove && (yes || env.NoInput || !stdoutIsTTY() || !isTTY(os.Stdin)) {
+		return usagef("a move is confirmed by a person at a terminal, without --yes, or in the portal")
 	}
 	verb, decision := "Cancel", "cancel"
 	if confirmMove {
