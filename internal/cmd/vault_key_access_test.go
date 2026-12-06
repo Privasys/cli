@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -40,21 +41,49 @@ func TestKeyAccessFlags(t *testing.T) {
 
 func TestKeyCardCheck(t *testing.T) {
 	ok := keyCard{Version: KeyCardVersion, Handle: "vaults/v/k", Endpoints: []string{"1.2.3.4:54305"},
-		MRENCLAVE: strings.Repeat("ab", 32), AttestationServer: "https://as.privasys.org/verify"}
+		MRENCLAVE: strings.Repeat("ab", 32), AttestationServer: "https://as.privasys.org/verify", Audiences: []string{"client-1"}}
 	if err := ok.check(); err != nil {
 		t.Fatal(err)
 	}
 	for name, f := range map[string]func(c *keyCard){
-		"version":   func(c *keyCard) { c.Version = "x" },
-		"no handle": func(c *keyCard) { c.Handle = "" },
-		"no vaults": func(c *keyCard) { c.Endpoints = nil },
-		"a url":     func(c *keyCard) { c.Endpoints = []string{"https://evil/x:1"} },
-		"no port":   func(c *keyCard) { c.Endpoints = []string{"1.2.3.4"} },
-		"short mre": func(c *keyCard) { c.MRENCLAVE = "ab" },
+		"version":     func(c *keyCard) { c.Version = "x" },
+		"no handle":   func(c *keyCard) { c.Handle = "" },
+		"no vaults":   func(c *keyCard) { c.Endpoints = nil },
+		"a url":       func(c *keyCard) { c.Endpoints = []string{"https://evil/x:1"} },
+		"no port":     func(c *keyCard) { c.Endpoints = []string{"1.2.3.4"} },
+		"short mre":   func(c *keyCard) { c.MRENCLAVE = "ab" },
+		"no audience": func(c *keyCard) { c.Audiences = nil },
 	} {
 		c := ok
 		f(&c)
 		if c.check() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func tokenWith(claims string) string {
+	return "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
+}
+
+// A member's token is sent only when it is for the key's provider audience.
+func TestTokenAudienceOn(t *testing.T) {
+	auds := []string{"client-1"}
+	if err := tokenAudienceOn(tokenWith(`{"aud":"client-1"}`), auds); err != nil {
+		t.Fatal(err)
+	}
+	if err := tokenAudienceOn(tokenWith(`{"aud":["client-1"]}`), auds); err != nil {
+		t.Fatal(err)
+	}
+	for name, tok := range map[string]string{
+		"another audience":  tokenWith(`{"aud":"https://graph.microsoft.com"}`),
+		"two audiences":     tokenWith(`{"aud":["client-1","other"]}`),
+		"no audience":       tokenWith(`{"sub":"x"}`),
+		"empty audience":    tokenWith(`{"aud":""}`),
+		"not a token":       "abc",
+		"unreadable claims": "e30.!!!.sig",
+	} {
+		if tokenAudienceOn(tok, auds) == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

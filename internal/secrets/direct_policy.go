@@ -32,8 +32,8 @@ type MemberPolicy struct {
 // ReadMemberPolicies reads the key's policy from every member of d over
 // pinned RA-TLS. Every member must answer: a change is never planned on a
 // partial view. Every member holds a Shamir key or a threshold key; a whole
-// key (signing, wrapping, MAC) is held by the vault it was created on, so
-// members that answer it is not there are left out for it. An error matches
+// key (signing, wrapping, MAC) is created on exactly one vault, so when
+// exactly one holds it the members that answer it is not there are left out. An error matches
 // ErrKeyNotFound only when every member answered that it does not hold the
 // key.
 func ReadMemberPolicies(ctx context.Context, d *api.VaultDirectory, ownerTok, attTok, handle string) ([]MemberPolicy, error) {
@@ -91,8 +91,10 @@ func memberPolicies(endpoints []string, read func(ep string) (json.RawMessage, u
 	switch {
 	case len(without) > 0 && len(out) == 0:
 		return nil, fmt.Errorf("none of its vaults holds the key: %w", ErrKeyNotFound)
-	case len(without) > 0 && whole:
-		// A whole key: the vaults that hold it are its home.
+	case len(without) > 0 && whole && len(out) == 1:
+		// A whole key is created on one vault, which is its home. Two
+		// holders and a vault without it could be a holder hiding the key
+		// to keep its old rules: refused below.
 	case len(without) > 0:
 		return nil, fmt.Errorf("only some of its vaults hold the key: %s do not", strings.Join(without, ", "))
 	case len(out) == 0:

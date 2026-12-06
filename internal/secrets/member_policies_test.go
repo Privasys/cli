@@ -61,8 +61,18 @@ func TestMemberPoliciesWholeKeyOnOneVault(t *testing.T) {
 			t.Errorf("%s on one vault of three was accepted", kt)
 		}
 	}
+	// A whole key on two vaults of three: one may be hiding it, refused.
+	_, err := memberPolicies([]string{"a", "b", "c"}, func(ep string) (json.RawMessage, uint32, vault.KeyType, error) {
+		if ep == "a" {
+			return nil, 0, "", absent
+		}
+		return json.RawMessage(`{"version":1}`), 1, vault.P256SigningKey, nil
+	})
+	if err == nil {
+		t.Error("a whole key on two vaults of three was accepted")
+	}
 	// A vault that fails is never left out, whatever the key.
-	_, err := memberPolicies([]string{"a", "b"}, func(ep string) (json.RawMessage, uint32, vault.KeyType, error) {
+	_, err = memberPolicies([]string{"a", "b"}, func(ep string) (json.RawMessage, uint32, vault.KeyType, error) {
 		if ep == "a" {
 			return nil, 0, "", errors.New("dial: timeout")
 		}

@@ -226,7 +226,12 @@ constellation. The platform never sees the key material.
   ('privasys vault key card') and they sign with 'privasys vault key sign
   --card'. For example, an Entra user with the role VaultSigner:
 
-    privasys vault key create <vault-id> release-signer --type p256 \n      --provider iss=https://login.microsoftonline.com/<tenant>/v2.0,aud=<client id>,subject-claim=oid,roles-claim=roles \n      --member provider=1,sub=<object id>,role=VaultSigner,op=Sign`,
+    privasys vault key create <vault-id> release-signer --type p256 \
+      --provider iss=https://login.microsoftonline.com/<tenant>/v2.0,aud=<client id>,subject-claim=oid,roles-claim=roles \
+      --member provider=1,sub=<object id>,role=VaultSigner,op=Sign
+
+  The provider's aud must be an app registration of its own, used for the
+  vaults only: members send its tokens to the key's vaults.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
@@ -558,7 +563,12 @@ from the key's owner ('privasys vault key card'). The vaults' attestation is
 checked at --attestation-server, the organisation's own attestation server,
 with the same token:
 
-  privasys vault key sign --card release-signer.json --token-stdin \n    --attestation-server https://attest.example.com/verify "message"`,
+  privasys vault key sign --card release-signer.json --token-stdin \
+    --attestation-server https://attest.example.com/verify "message"
+
+Your organisation's app registration for the vaults must be its own audience,
+used for nothing else: the token you give is checked against the audience the
+card names, and a token for another audience is refused before it is sent.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if card.file != "" {
 				return cobra.MaximumNArgs(1)(cmd, args)

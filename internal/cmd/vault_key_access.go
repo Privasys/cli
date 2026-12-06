@@ -146,6 +146,10 @@ type keyCard struct {
 	Endpoints         []string `json:"endpoints"`
 	MRENCLAVE         string   `json:"mrenclave"`
 	AttestationServer string   `json:"attestation_server"`
+	// Audiences are the audiences of the key's outside providers: a
+	// member's token is sent only when its aud is one of them, so a card
+	// can never draw out a token meant for anything else.
+	Audiences []string `json:"audiences"`
 }
 
 func (c keyCard) check() error {
@@ -163,7 +167,45 @@ func (c keyCard) check() error {
 	if b, err := hex.DecodeString(c.MRENCLAVE); err != nil || len(b) != 32 {
 		return errors.New("the card's mrenclave is not 32 bytes of hex")
 	}
+	if len(c.Audiences) == 0 {
+		return errors.New("the card names no provider audience: the key has no outside members")
+	}
 	return nil
+}
+
+// tokenAudienceOn refuses a token whose aud is not exactly one of the card's
+// audiences (read without checking the signature: the vault checks it).
+func tokenAudienceOn(tok string, audiences []string) error {
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		return errors.New("stdin holds no token")
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return errors.New("the token is unreadable")
+	}
+	var c struct {
+		Aud json.RawMessage `json:"aud"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return errors.New("the token is unreadable")
+	}
+	var auds []string
+	var one string
+	if json.Unmarshal(c.Aud, &one) == nil {
+		auds = []string{one}
+	} else if json.Unmarshal(c.Aud, &auds) != nil {
+		return errors.New("the token names no audience")
+	}
+	if len(auds) != 1 || auds[0] == "" {
+		return errors.New("the token must name exactly one audience")
+	}
+	for _, a := range audiences {
+		if a == auds[0] {
+			return nil
+		}
+	}
+	return fmt.Errorf("the token is for %q, which is not the key's provider audience: nothing was sent", auds[0])
 }
 
 func newVaultKeyCardCmd() *cobra.Command {
@@ -192,6 +234,23 @@ holds nothing secret; give it to the people the key names (--member).`,
 			kt, _ := getPrimaryVaultKeyType(cmd.Context(), client, args[0], args[1])
 			c := keyCard{Version: KeyCardVersion, Handle: p.Handle, KeyType: kt, Endpoints: p.Endpoints,
 				MRENCLAVE: p.MRENCLAVE, AttestationServer: p.AttServer}
+			// The audiences come from the key's own policy on its vaults.
+			raw, err := secrets.KeyPolicyRaw(cmd.Context(), p)
+			if err != nil {
+				return fmt.Errorf("read the key's policy: %w", err)
+			}
+			var kp vault.KeyPolicy
+			if err := json.Unmarshal(raw, &kp); err != nil {
+				return fmt.Errorf("the key's policy: %w", err)
+			}
+			for i, pr := range kp.Providers {
+				if i > 0 {
+					c.Audiences = append(c.Audiences, pr.Aud)
+				}
+			}
+			if err := c.check(); err != nil {
+				return err
+			}
 			if out == "" {
 				return output.Emit(env.Format, c, func() output.Table {
 					return output.Table{Headers: []string{"FIELD", "VALUE"}, Rows: [][]string{
@@ -257,8 +316,8 @@ func signWithCard(cmd *cobra.Command, f cardSignFlags, args []string, fromFile s
 		return err
 	}
 	tok = strings.TrimSpace(tok)
-	if strings.Count(tok, ".") != 2 {
-		return errors.New("stdin holds no token")
+	if err := tokenAudienceOn(tok, c.Audiences); err != nil {
+		return err
 	}
 	var msg []byte
 	switch {

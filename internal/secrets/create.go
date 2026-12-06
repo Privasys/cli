@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -639,4 +640,30 @@ func (p VaultOpParams) verify() (*ratls.VerificationPolicy, error) {
 		return nil, err
 	}
 	return &ratls.VerificationPolicy{TEE: ratls.TeeTypeSGX, MRENCLAVE: mre, QuoteVerification: qv}, nil
+}
+
+// KeyPolicyRaw reads a key's policy from the first of p's vaults that holds
+// it, as the owner.
+func KeyPolicyRaw(ctx context.Context, p VaultOpParams) (json.RawMessage, error) {
+	verify, err := p.verify()
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error = ErrKeyNotFound
+	for _, ep := range p.Endpoints {
+		c, err := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify})
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		raw, _, err := c.GetPolicyRaw(ctx, p.Handle)
+		c.Close()
+		if err == nil {
+			return raw, nil
+		}
+		if !vaultSaysNotFound(err) {
+			lastErr = err
+		}
+	}
+	return nil, lastErr
 }
