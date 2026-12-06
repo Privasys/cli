@@ -1517,7 +1517,9 @@ func newVersionsPendingCmd() *cobra.Command {
 //     the owner's approval goes as a Relayed proof;
 //   - pinned security keys: their proofs, given with --approval-proof, are
 //     checked here against the build every vault holds staged, and a request
-//     is written for any missing one before the owner is asked anything.
+//     is written for any missing one before the owner is asked anything;
+//   - pinned wallet holders: each holder's phone approves the same promote,
+//     after the vaults are brought up to date with the holder's record.
 //
 // Proofs go to the control plane with the promote, which passes them to the
 // vaults in binding.approvals. A key that asks for none is promoted with the
@@ -1595,6 +1597,17 @@ func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, 
 			return nil, err
 		}
 	}
+	// Pinned wallet holders: each one's phone approves the same promote,
+	// after the security keys and before the owner (wire formats §13.3).
+	approve, fetch := holderApprovers(cmd, env)
+	holders, err := secrets.HolderApprovals(ctx, target, vault.OpPromoteProfile, a, approve, fetch, cmd.ErrOrStderr())
+	if errors.Is(err, secrets.ErrDeclined) {
+		return nil, fmt.Errorf("%w: nothing was promoted", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	proofs = append(proofs, holders...)
 	sc := *client
 	if plan.StepUp || plan.OwnerRelayed {
 		bearer, err := auth.AccessToken(ctx, env.Cfg.Issuer)

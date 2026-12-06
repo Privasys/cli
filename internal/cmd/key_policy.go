@@ -467,6 +467,25 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 	}
 	// A rule that also requires a pinned wallet holder: its phone's proof
 	// goes with the change (wire formats §13.3).
+	approve, fetch := holderApprovers(cmd, env)
+	approvals, err := secrets.HolderApprovals(ctx, target, vault.OpUpdatePolicy, a, approve, fetch, cmd.ErrOrStderr())
+	if errors.Is(err, secrets.ErrDeclined) {
+		return secrets.DirectApproval{}, fmt.Errorf("%w: the policy was not changed", err)
+	}
+	if err != nil {
+		return secrets.DirectApproval{}, err
+	}
+	approvals = append(approvals, keyApprovals...)
+	return secrets.DirectApproval{Bearer: tok, BindingMembers: secrets.MemberIDs(ids), ReplacedPD: replacedPD, Approvals: approvals}, nil
+}
+
+// holderApprovers asks a pinned wallet holder for an approval through
+// privasys.id, and reads the holder's record from there to bring the vaults
+// up to date first (wire formats §13.3, §13.5).
+func holderApprovers(cmd *cobra.Command, env *Env) (
+	func(context.Context, secrets.ApprovalV2) (string, error),
+	func(context.Context, string) ([]vault.SignedStatement, error),
+) {
 	approve := func(ctx context.Context, h secrets.ApprovalV2) (string, error) {
 		b, err := auth.AccessToken(ctx, env.Cfg.Issuer)
 		if err != nil {
@@ -481,15 +500,7 @@ func directApproval(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, handl
 		}
 		return secrets.FetchHolderRecord(ctx, env.Cfg.Issuer, b, holderID)
 	}
-	approvals, err := secrets.HolderApprovals(ctx, target, vault.OpUpdatePolicy, a, approve, fetch, cmd.ErrOrStderr())
-	if errors.Is(err, secrets.ErrDeclined) {
-		return secrets.DirectApproval{}, fmt.Errorf("%w: the policy was not changed", err)
-	}
-	if err != nil {
-		return secrets.DirectApproval{}, err
-	}
-	approvals = append(approvals, keyApprovals...)
-	return secrets.DirectApproval{Bearer: tok, BindingMembers: secrets.MemberIDs(ids), ReplacedPD: replacedPD, Approvals: approvals}, nil
+	return approve, fetch
 }
 
 func newKeyPolicyAddHolderCmd() *cobra.Command {

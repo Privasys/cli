@@ -142,6 +142,17 @@ func approveAndDeleteOldKey(cmd *cobra.Command, env *Env, client *api.Client, ap
 	if err != nil {
 		return err
 	}
+	// Pinned wallet holders: each one's phone approves the same delete,
+	// before the owner (wire formats §13.3).
+	approve, fetch := holderApprovers(cmd, env)
+	holders, err := secrets.HolderApprovals(ctx, target, vault.OpDeleteKey, approval, approve, fetch, cmd.ErrOrStderr())
+	if errors.Is(err, secrets.ErrDeclined) {
+		return fmt.Errorf("%w: nothing was deleted", err)
+	}
+	if err != nil {
+		return err
+	}
+	keyApprovals = append(keyApprovals, holders...)
 	bearer, err := auth.AccessToken(ctx, env.Cfg.Issuer)
 	if err != nil {
 		return err
