@@ -53,6 +53,9 @@ func TestKeyCardCheck(t *testing.T) {
 		"no port":     func(c *keyCard) { c.Endpoints = []string{"1.2.3.4"} },
 		"short mre":   func(c *keyCard) { c.MRENCLAVE = "ab" },
 		"no audience": func(c *keyCard) { c.Audiences = nil },
+		"graph":       func(c *keyCard) { c.Audiences = []string{"client-1", "https://graph.microsoft.com/"} },
+		"graph id":    func(c *keyCard) { c.Audiences = []string{"00000003-0000-0000-C000-000000000000"} },
+		"azure":       func(c *keyCard) { c.Audiences = []string{"https://management.azure.com"} },
 	} {
 		c := ok
 		f(&c)

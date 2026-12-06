@@ -170,7 +170,25 @@ func (c keyCard) check() error {
 	if len(c.Audiences) == 0 {
 		return errors.New("the card names no provider audience: the key has no outside members")
 	}
+	for _, a := range c.Audiences {
+		if broadAudience(a) {
+			return fmt.Errorf("the card names %q, a broad audience no key's provider may use: refused", a)
+		}
+	}
 	return nil
+}
+
+// broadAudience reports an audience that serves far more than one app
+// (Microsoft Graph, Azure management): a card naming it could steer a
+// member into sending such a token, so none is ever sent.
+func broadAudience(a string) bool {
+	switch strings.TrimRight(strings.ToLower(strings.TrimSpace(a)), "/") {
+	case "00000003-0000-0000-c000-000000000000", "https://graph.microsoft.com",
+		"https://management.azure.com", "https://management.core.windows.net",
+		"797f4846-ba00-4fd7-ba43-dac1f8f63013":
+		return true
+	}
+	return false
 }
 
 // tokenAudienceOn refuses a token whose aud is not exactly one of the card's
