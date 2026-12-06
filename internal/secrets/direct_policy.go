@@ -31,28 +31,49 @@ type MemberPolicy struct {
 
 // ReadMemberPolicies reads the key's policy from every member of d over
 // pinned RA-TLS. Every member must answer: a change is never planned on a
-// partial view. An error matches ErrKeyNotFound only when every member
-// answered that it does not hold the key.
+// partial view. Every member holds a Shamir key or a threshold key; a whole
+// key (signing, wrapping, MAC) is held by the vault it was created on, so
+// members that answer it is not there are left out for it. An error matches
+// ErrKeyNotFound only when every member answered that it does not hold the
+// key.
 func ReadMemberPolicies(ctx context.Context, d *api.VaultDirectory, ownerTok, attTok, handle string) ([]MemberPolicy, error) {
 	verify, err := verifyPolicy(d.MRENCLAVE, d.AttestationServer, attTok)
 	if err != nil {
 		return nil, err
 	}
-	return memberPolicies(d.Endpoints, func(ep string) (json.RawMessage, uint32, error) {
+	return memberPolicies(d.Endpoints, func(ep string) (json.RawMessage, uint32, vault.KeyType, error) {
 		c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
 		if derr != nil {
-			return nil, 0, derr
+			return nil, 0, "", derr
 		}
 		defer c.Close()
-		return c.GetPolicyRaw(ctx, handle)
+		raw, v, err := c.GetPolicyRaw(ctx, handle)
+		if err != nil {
+			return nil, 0, "", err
+		}
+		info, err := c.GetKeyInfo(ctx, handle)
+		if err != nil {
+			return nil, 0, "", fmt.Errorf("the key's type: %w", err)
+		}
+		return raw, v, info.KeyType, nil
 	})
 }
 
-func memberPolicies(endpoints []string, read func(ep string) (json.RawMessage, uint32, error)) ([]MemberPolicy, error) {
+// wholeKey reports a key type a single vault holds whole.
+func wholeKey(t vault.KeyType) bool {
+	switch t {
+	case vault.P256SigningKey, vault.Aes256GcmKey, vault.HmacSha256Key:
+		return true
+	}
+	return false
+}
+
+func memberPolicies(endpoints []string, read func(ep string) (json.RawMessage, uint32, vault.KeyType, error)) ([]MemberPolicy, error) {
 	out := make([]MemberPolicy, 0, len(endpoints))
 	var without []string
+	whole := true
 	for _, ep := range endpoints {
-		raw, v, err := read(ep)
+		raw, v, kt, err := read(ep)
 		if vaultSaysNotFound(err) {
 			without = append(without, ep)
 			continue
@@ -65,10 +86,13 @@ func memberPolicies(endpoints []string, read func(ep string) (json.RawMessage, u
 			return nil, fmt.Errorf("the policy on %s: %w", ep, err)
 		}
 		out = append(out, MemberPolicy{Endpoint: ep, Raw: raw, Version: v, PD: pd})
+		whole = whole && wholeKey(kt)
 	}
 	switch {
 	case len(without) > 0 && len(out) == 0:
 		return nil, fmt.Errorf("none of its vaults holds the key: %w", ErrKeyNotFound)
+	case len(without) > 0 && whole:
+		// A whole key: the vaults that hold it are its home.
 	case len(without) > 0:
 		return nil, fmt.Errorf("only some of its vaults hold the key: %s do not", strings.Join(without, ", "))
 	case len(out) == 0:

@@ -67,6 +67,9 @@ func createWholeKeyOnVault(ctx context.Context, p VaultCreateParams, material []
 	if err := withCreateApproval(ctx, p, addr, grant, &opts); err != nil {
 		return nil, err
 	}
+	if err := withOwnerToken(ctx, p, addr, &opts); err != nil {
+		return nil, err
+	}
 	c, err := vault.Dial(ctx, vaultReg(ep), opts)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", ep, err)
@@ -388,7 +391,7 @@ func UnwrapInVault(ctx context.Context, p VaultOpParams, ciphertext, iv, aad []b
 // as the key owner (OIDC bearer). It tries each constellation endpoint until the
 // holder vault signs (single-enclave: exactly one holds the key).
 func SignInVault(ctx context.Context, p VaultOpParams, message []byte) (*SignResult, error) {
-	verify, err := verifyPolicy(p.MRENCLAVE, p.AttServer, p.AttToken)
+	verify, err := p.verify()
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +429,7 @@ func noVaultCouldSign(handle string, lastErr error) error {
 // SignPrehashInVault signs a 32-byte SHA-256 digest raw (ECDSA-P256, no re-hash)
 // — for PKCS#11 CKM_ECDSA / TLS. Mirrors SignInVault but uses the prehash path.
 func SignPrehashInVault(ctx context.Context, p VaultOpParams, digest []byte) (*SignResult, error) {
-	verify, err := verifyPolicy(p.MRENCLAVE, p.AttServer, p.AttToken)
+	verify, err := p.verify()
 	if err != nil {
 		return nil, err
 	}
@@ -593,6 +596,9 @@ func CreateInVault(ctx context.Context, p VaultCreateParams) (*Result, error) {
 	if err := withCreateApproval(ctx, p, addr, grant, &opts); err != nil {
 		return nil, err
 	}
+	if err := withOwnerToken(ctx, p, addr, &opts); err != nil {
+		return nil, err
+	}
 	con := vault.NewStaticConstellation(addr.Endpoints, opts)
 	results, _, err := con.CreateKeyShares(ctx, addr.Handle, p.Secret, threshold, grant)
 	if err != nil {
@@ -616,4 +622,21 @@ func CreateInVault(ctx context.Context, p VaultCreateParams) (*Result, error) {
 			created, len(results), threshold, firstErr)
 	}
 	return res, nil
+}
+
+// verify is the RA-TLS policy for an operation on an existing key: the
+// caller's own attestation server when they named one, Privasys's otherwise.
+func (p VaultOpParams) verify() (*ratls.VerificationPolicy, error) {
+	if !p.OwnAttServer {
+		return verifyPolicy(p.MRENCLAVE, p.AttServer, p.AttToken)
+	}
+	mre, err := hex.DecodeString(p.MRENCLAVE)
+	if err != nil || len(mre) != 32 {
+		return nil, fmt.Errorf("vault mrenclave must be 32 bytes of hex")
+	}
+	qv, err := cliratls.OwnQuoteVerification(p.AttServer, p.AttToken)
+	if err != nil {
+		return nil, err
+	}
+	return &ratls.VerificationPolicy{TEE: ratls.TeeTypeSGX, MRENCLAVE: mre, QuoteVerification: qv}, nil
 }

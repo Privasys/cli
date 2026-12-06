@@ -6,6 +6,8 @@ package cmd
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -133,7 +135,7 @@ func newVaultKeyCmd() *cobra.Command {
 		Short: "Create, list and remove keys in a vault",
 	}
 	c.AddCommand(newVaultKeyCreateCmd(), newVaultKeyListCmd(), newVaultKeyRmCmd(),
-		newVaultKeySignCmd(), newVaultKeyPublicCmd(),
+		newVaultKeySignCmd(), newVaultKeyPublicCmd(), newVaultKeyCardCmd(),
 		newVaultKeyWrapCmd(), newVaultKeyUnwrapCmd(), newVaultKeyRotateCmd(), newVaultKeyRenewCmd(),
 		newVaultKeyAuditCmd())
 	return c
@@ -185,6 +187,7 @@ func newVaultKeyAuditCmd() *cobra.Command {
 
 func newVaultKeyCreateCmd() *cobra.Command {
 	var value, fromFile, keyType, kind, operatorApp string
+	var providerFlags, memberFlags []string
 	var randomBytes, threshold int
 	var exportable bool
 	cmd := &cobra.Command{
@@ -212,7 +215,18 @@ constellation. The platform never sees the key material.
   write-once sealed-credential key. You keep Wrap/Unwrap/DeleteKey; the operator
   app's attested enclave gets Unwrap ONLY, so it can read a credential you seal
   under the key but can neither reseal arbitrary data nor destroy the key. The
-  JSON output includes a ready-to-paste key_ref for the app.`,
+  JSON output includes a ready-to-paste key_ref for the app.
+
+--provider and --member (--type p256 or aes): people at another identity
+  provider (an organisation's Entra tenant, say) who may use the key, without a
+  Privasys account. The vaults check their tokens themselves, against that
+  provider's published keys. You stay the owner, at privasys.id: rule changes
+  and the delete are approved in your wallet. Such a key is created with your
+  own sign-in, beside the platform's grant. Give a member the key's card
+  ('privasys vault key card') and they sign with 'privasys vault key sign
+  --card'. For example, an Entra user with the role VaultSigner:
+
+    privasys vault key create <vault-id> release-signer --type p256 \n      --provider iss=https://login.microsoftonline.com/<tenant>/v2.0,aud=<client id>,subject-claim=oid,roles-claim=roles \n      --member provider=1,sub=<object id>,role=VaultSigner,op=Sign`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
@@ -255,6 +269,13 @@ constellation. The platform never sees the key material.
 				return err
 			}
 			vaultID, name := args[0], args[1]
+			access, err := keyAccessFlags(providerFlags, memberFlags)
+			if err != nil {
+				return err
+			}
+			if access != nil && !operational {
+				return errors.New("--provider and --member are for --type p256 or aes: a person at an outside provider uses a key, never exports it")
+			}
 
 			// An operational key (signing / wrapping) is whole + non-exportable
 			// (in-enclave use only); a RawShare secret keeps the export default.
@@ -264,7 +285,7 @@ constellation. The platform never sees the key material.
 			}
 			var addressing secrets.VaultAddressing
 			mint := func(ctx context.Context, cnf string) (string, secrets.VaultAddressing, error) {
-				grant, addr, merr := mintVaultKeyGrant(ctx, client, vaultID, name, vaultKeyType, cnf, exp, kind, operatorApp)
+				grant, addr, merr := mintVaultKeyGrant(ctx, client, vaultID, name, vaultKeyType, cnf, exp, kind, operatorApp, access)
 				if merr == nil {
 					addressing = addr
 				}
@@ -275,7 +296,7 @@ constellation. The platform never sees the key material.
 			var publicKey []byte
 			approvalSub, approveCreate := vaultCreateApprovals(env, cmd.ErrOrStderr(), vaultKeyDisplayName(ctx, client, vaultID, name))
 			params := secrets.VaultCreateParams{Sub: sub, Exportable: exp, AttToken: attTok, MintGrant: mint,
-				ApprovalSub: approvalSub, ApproveCreate: approveCreate}
+				ApprovalSub: approvalSub, ApproveCreate: approveCreate, OwnerToken: ownerVaultToken(env)}
 			switch {
 			case vaultKeyType == secrets.ThresholdKeyType:
 				res, publicKey, err = secrets.CreateThresholdKeyInVault(ctx, params, threshold)
@@ -359,6 +380,8 @@ constellation. The platform never sees the key material.
 	f.BoolVar(&exportable, "exportable", true, "allow the owner to export a secret later (signing keys are never exportable by default)")
 	f.StringVar(&kind, "kind", "", "key kind: secret (default) | wrapped-secret (write-once operator Unwrap; requires --type aes and --operator-app)")
 	f.StringVar(&operatorApp, "operator-app", "", "app id whose attested enclave gets Unwrap only (--kind wrapped-secret)")
+	f.StringArrayVar(&providerFlags, "provider", nil, "an outside identity provider: iss=<https issuer>,aud=<audience>[,subject-claim=oid][,roles-claim=roles][,jwks-uri=<url>] (repeatable; the first is provider 1)")
+	f.StringArrayVar(&memberFlags, "member", nil, "a person who may use the key: provider=<n>,sub=<subject>[,role=<role>...],op=<Sign|Wrap|Unwrap|Mac>... (repeatable)")
 	return cmd
 }
 
@@ -382,8 +405,8 @@ func resolveVaultKeyType(t string) (vaultKeyType string, operational bool, err e
 
 // mintVaultKeyGrant asks the platform to mint the grant for a new key and maps
 // the response into the addressing the agent needs.
-func mintVaultKeyGrant(ctx context.Context, client *api.Client, vaultID, name, keyType, cnf string, exportable bool, kind, operatorApp string) (string, secrets.VaultAddressing, error) {
-	r, err := client.MintVaultKeyGrant(ctx, vaultID, name, keyType, cnf, exportable, kind, operatorApp)
+func mintVaultKeyGrant(ctx context.Context, client *api.Client, vaultID, name, keyType, cnf string, exportable bool, kind, operatorApp string, access json.RawMessage) (string, secrets.VaultAddressing, error) {
+	r, err := client.MintVaultKeyGrant(ctx, vaultID, name, keyType, cnf, exportable, kind, operatorApp, access)
 	if err != nil {
 		return "", secrets.VaultAddressing{}, err
 	}
@@ -400,6 +423,8 @@ func mintVaultKeyGrant(ctx context.Context, client *api.Client, vaultID, name, k
 		Threshold: r.Constellation.Threshold,
 		ExpiresAt: expires,
 		Audience:  r.Constellation.OIDCAudience,
+
+		OwnerTokenRequired: r.OwnerTokenRequired,
 	}, nil
 }
 
@@ -514,6 +539,7 @@ func newVaultKeySignCmd() *cobra.Command {
 	var fromFile string
 	var version int
 	var prehashed bool
+	var card cardSignFlags
 	cmd := &cobra.Command{
 		Use:   "sign <vault-id> <name> [message]",
 		Short: "Sign a message with a vault signing key (in-enclave; key never leaves)",
@@ -523,9 +549,26 @@ the vaults together (EdDSA), each checking the key's policy against your session
 For a P-256 key: By default the vault hashes the message (SHA-256) and signs.
 With --prehashed the input IS a pre-computed 32-byte SHA-256 digest (64 hex
 chars, or the raw bytes via --from-file), signed raw (CKM_ECDSA) — what TLS
-stacks and code signers need, avoiding a double hash.`,
-		Args: cobra.RangeArgs(2, 3),
+stacks and code signers need, avoiding a double hash.
+
+With --card, a person at another identity provider (an organisation's Entra
+tenant, say), named on the key as a member, signs with their own token from
+that provider, read from stdin, and needs no Privasys account. The card comes
+from the key's owner ('privasys vault key card'). The vaults' attestation is
+checked at --attestation-server, the organisation's own attestation server,
+with the same token:
+
+  privasys vault key sign --card release-signer.json --token-stdin \n    --attestation-server https://attest.example.com/verify "message"`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if card.file != "" {
+				return cobra.MaximumNArgs(1)(cmd, args)
+			}
+			return cobra.RangeArgs(2, 3)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if card.file != "" {
+				return signWithCard(cmd, card, args, fromFile, prehashed)
+			}
 			env, err := loadEnv(cmd)
 			if err != nil {
 				return err
@@ -575,6 +618,7 @@ stacks and code signers need, avoiding a double hash.`,
 	}
 	cmd.Flags().StringVar(&fromFile, "from-file", "", "read the message bytes from a file")
 	cmd.Flags().IntVar(&version, "version", 0, "key version to use (0 = current primary)")
+	card.add(cmd)
 	cmd.Flags().BoolVar(&prehashed, "prehashed", false, "the input is a 32-byte SHA-256 digest (64 hex chars or raw bytes); sign it raw (CKM_ECDSA), no re-hash")
 	return cmd
 }
@@ -905,6 +949,9 @@ func rotateVaultKeyGrant(ctx context.Context, client *api.Client, vaultID, name,
 		AttServer: r.Constellation.AttestationServer,
 		Threshold: r.Constellation.Threshold,
 		ExpiresAt: expires,
+		Audience:  r.Constellation.OIDCAudience,
+
+		OwnerTokenRequired: r.OwnerTokenRequired,
 	}, nil
 }
 
@@ -948,7 +995,7 @@ automatically; for a secret, provide --value/--from-file/--random-bytes.`,
 			mint := func(ctx context.Context, cnf string) (string, secrets.VaultAddressing, error) {
 				return rotateVaultKeyGrant(ctx, client, vaultID, name, cnf)
 			}
-			params := secrets.VaultCreateParams{Sub: sub, AttToken: attTok, MintGrant: mint}
+			params := secrets.VaultCreateParams{Sub: sub, AttToken: attTok, MintGrant: mint, OwnerToken: ownerVaultToken(env)}
 			var res *secrets.Result
 			switch keyType {
 			case "P256SigningKey":

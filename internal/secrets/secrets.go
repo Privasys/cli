@@ -101,6 +101,10 @@ type VaultAddressing struct {
 	ExpiresAt string // RFC 3339, from the catalogue; "" if unknown
 	// Audience is the audience the constellation's vaults accept.
 	Audience string
+	// OwnerTokenRequired: the key's owner is at one of its providers (wire
+	// formats §15.3), so the vault creates it only with the owner's own
+	// token for Audience beside the grant.
+	OwnerTokenRequired bool
 }
 
 // VaultCreateParams creates a key in a user-facing vault using a grant the
@@ -121,6 +125,10 @@ type VaultCreateParams struct {
 	// ApprovalSub is the subject the key's vaults see: the sub of the owner's
 	// vault-audience token, which must own the grant's policy.
 	ApprovalSub func(ctx context.Context, audience string) (string, error)
+	// OwnerToken returns the owner's own token for the vaults' audience, for
+	// a key whose owner is at one of its providers. Nil: such a key is
+	// refused before anything is sent.
+	OwnerToken func(ctx context.Context, audience string) (string, error)
 }
 
 // Result summarises a created secret (no key material).
@@ -153,6 +161,10 @@ type VaultOpParams struct {
 	// mailbox, for keys whose rule needs a holder's approval (wire formats
 	// §13). Nil: the record the vaults already hold is used.
 	HolderRecord func(ctx context.Context, holderID string) ([]vault.SignedStatement, error)
+	// OwnAttServer: AttServer is the caller's own attestation server (an
+	// organisation's), named on the command line, and AttToken is the caller's
+	// token for it. Without it a token goes to Privasys's server only.
+	OwnAttServer bool
 }
 
 // SignResult is an in-enclave signature (the private key never left the vault).

@@ -38,3 +38,19 @@ func QuoteVerification(server, token string) (*rc.QuoteVerificationConfig, error
 	}
 	return &rc.QuoteVerificationConfig{Endpoint: server}, nil
 }
+
+// OwnQuoteVerification is a quote check at the caller's own attestation
+// server (an organisation's, trusting its own identity provider), with the
+// caller's token for it. The caller named the server; Privasys's is reached
+// with QuoteVerification, never with another provider's token.
+func OwnQuoteVerification(server, token string) (*rc.QuoteVerificationConfig, error) {
+	if server == PrivasysAttServer {
+		return nil, Refused("%s is Privasys's attestation server, which takes a Privasys sign-in: name your organisation's own", server)
+	}
+	u, err := url.Parse(server)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		!(u.Scheme == "https" || u.Scheme == "http" && config.Loopback(u.Hostname())) {
+		return nil, Refused("the attestation server must be an https URL (http only on localhost), not %q; nothing was sent", server)
+	}
+	return &rc.QuoteVerificationConfig{Endpoint: server, Token: token}, nil
+}

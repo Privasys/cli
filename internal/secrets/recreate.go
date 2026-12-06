@@ -5,6 +5,8 @@ package secrets
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -151,4 +153,48 @@ func CheckReCreatedName(ctx context.Context, d *api.VaultDirectory, ownerTok, at
 		return fmt.Errorf("no vault to check %s on", handle)
 	}
 	return nil
+}
+
+// withOwnerToken adds the owner's own token to the create when the key's
+// owner is at one of its providers (wire formats §15.3): the vault refuses
+// such a key on the grant alone. The token must name the grant's owner.
+func withOwnerToken(ctx context.Context, p VaultCreateParams, addr VaultAddressing, opts *vault.DialOptions) error {
+	if !addr.OwnerTokenRequired {
+		return nil
+	}
+	if p.OwnerToken == nil {
+		return errors.New("this key's owner is at one of its providers: it is created with the owner's own token, which this command cannot ask for")
+	}
+	if addr.Audience == "" {
+		return errors.New("the platform named no audience for the key's vaults")
+	}
+	tok, err := p.OwnerToken(ctx, addr.Audience)
+	if err != nil {
+		return err
+	}
+	if sub, err := tokenSubject(tok); err != nil || sub != p.Sub {
+		return errors.New("the token for the key's vaults is not the key owner's")
+	}
+	opts.AuthToken = staticToken(tok)
+	return nil
+}
+
+// tokenSubject reads a token's sub without checking its signature: only to
+// refuse sending another person's token; the vault checks the token.
+func tokenSubject(tok string) (string, error) {
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		return "", errors.New("not a JWT")
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", err
+	}
+	var c struct {
+		Sub string `json:"sub"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil || c.Sub == "" {
+		return "", errors.New("the token names no subject")
+	}
+	return c.Sub, nil
 }

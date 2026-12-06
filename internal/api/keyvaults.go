@@ -63,6 +63,9 @@ type VaultKeyGrantResponse struct {
 		OIDCAudience      string   `json:"oidc_audience"`
 		Threshold         int      `json:"threshold"`
 	} `json:"constellation"`
+	// OwnerTokenRequired: the key's owner is at one of its providers, so the
+	// vault creates it only with the owner's own token beside the grant.
+	OwnerTokenRequired bool `json:"owner_token_required"`
 }
 
 // VaultKeyRenewResponse is a threshold key's renewal: a grant for the same
@@ -110,7 +113,7 @@ func (c *Client) CompleteVaultKeyRenewal(ctx context.Context, vaultID, name, con
 // kind selects the policy shape ("secret" default; "wrapped-secret" grants the
 // operator app's TEE principal Unwrap only — write-once), and operatorAppID
 // names that app.
-func (c *Client) MintVaultKeyGrant(ctx context.Context, vaultID, name, keyType, cnf string, exportable bool, kind, operatorAppID string) (*VaultKeyGrantResponse, error) {
+func (c *Client) MintVaultKeyGrant(ctx context.Context, vaultID, name, keyType, cnf string, exportable bool, kind, operatorAppID string, access json.RawMessage) (*VaultKeyGrantResponse, error) {
 	body := map[string]interface{}{
 		"name":         name,
 		"cnf_x5t_s256": cnf,
@@ -124,6 +127,9 @@ func (c *Client) MintVaultKeyGrant(ctx context.Context, vaultID, name, keyType, 
 	}
 	if operatorAppID != "" {
 		body["operator_app_id"] = operatorAppID
+	}
+	if len(access) > 0 {
+		body["access"] = access
 	}
 	var out VaultKeyGrantResponse
 	if err := c.do(ctx, http.MethodPost, "/api/v1/keyvaults/"+url.PathEscape(vaultID)+"/keys", body, &out); err != nil {
