@@ -30,6 +30,39 @@ type Client struct {
 	// announce runs once, before the first request that changes something in
 	// a chosen account (SetAccount). Shared by copies of the client.
 	announce *accountAnnounce
+	// lost, when set, is told once per vault group when the directory names
+	// members of it as lost, which this client then leaves out. Shared by
+	// copies of the client.
+	lost *lostNotice
+}
+
+type lostNotice struct {
+	mu   sync.Mutex
+	seen map[string]bool
+	fn   func(*VaultDirectory)
+}
+
+// OnLostMembers sets what is told, once per vault group, when the directory
+// names members of a group as lost: the group's live members and the lost
+// ones, so whoever approves sees the members an approval covers.
+func (c *Client) OnLostMembers(fn func(*VaultDirectory)) {
+	c.lost = nil
+	if fn != nil {
+		c.lost = &lostNotice{seen: map[string]bool{}, fn: fn}
+	}
+}
+
+func (c *Client) tellLost(d *VaultDirectory) {
+	if c.lost == nil || len(d.Lost) == 0 {
+		return
+	}
+	c.lost.mu.Lock()
+	first := !c.lost.seen[d.ID]
+	c.lost.seen[d.ID] = true
+	c.lost.mu.Unlock()
+	if first {
+		c.lost.fn(d)
+	}
 }
 
 // New creates a client for the given API base URL and access token.

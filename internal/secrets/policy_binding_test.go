@@ -6,7 +6,10 @@ package secrets
 import (
 	"context"
 	"errors"
+	"net"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 )
@@ -45,5 +48,23 @@ func TestKeyApprovalWithoutVaultsIsAnError(t *testing.T) {
 	_, _, _, err := KeyApproval(context.Background(), KeyTarget{Handle: "users/x/k"}, vault.OpExportKey)
 	if !errors.Is(err, ErrPolicyUnreadable) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A member the directory does not mark lost stays in the list, so one that
+// cannot be reached fails the identity read: it is waited for and retried,
+// never dropped on a failed dial.
+func TestUnreachableMemberFailsTheIdentityRead(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := ln.Addr().String()
+	ln.Close() // nothing listens there now
+	_, err = ConstellationIdentities(ctx, []string{gone}, strings.Repeat("ab", 32), "https://as.example", "")
+	if err == nil || !strings.Contains(err.Error(), gone) {
+		t.Fatalf("an unreachable member was passed by: %v", err)
 	}
 }

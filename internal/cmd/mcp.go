@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -43,6 +44,22 @@ func newMcpCmd() *cobra.Command {
 						acted = accountLabel(ctx, c)
 					})
 					d.ActedIn = func() string { return acted }
+					// A vault group's lost members, left out of an approval,
+					// are named in the tool's result for the approver.
+					var (
+						notesMu sync.Mutex
+						notes   []string
+					)
+					d.Client.OnLostMembers(func(dir *api.VaultDirectory) {
+						notesMu.Lock()
+						defer notesMu.Unlock()
+						notes = append(notes, lostMembersNote(dir))
+					})
+					d.Notes = func() []string {
+						notesMu.Lock()
+						defer notesMu.Unlock()
+						return append([]string(nil), notes...)
+					}
 					d.Authed = true
 				}
 				return d, nil

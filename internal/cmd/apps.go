@@ -116,7 +116,41 @@ func apiClient(cmd *cobra.Command, env *Env) (*api.Client, error) {
 	c.SetAccount(env.Cfg.Account, func(ctx context.Context, c *api.Client) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Acting in account %s\n", accountLabel(ctx, c))
 	})
+	// A vault group's lost members are left out of what is dialed and
+	// approved, and named on stderr, so the approver sees what is covered.
+	c.OnLostMembers(func(d *api.VaultDirectory) {
+		fmt.Fprintln(cmd.ErrOrStderr(), lostMembersNote(d))
+	})
 	return c, nil
+}
+
+// lostMembersNote names a vault group's members an operation covers and those
+// the directory marks lost, which it leaves out.
+func lostMembersNote(d *api.VaultDirectory) string {
+	name := func(m api.VaultMember) string {
+		s := safeAccountName(m.Name)
+		if s == "" {
+			s = safeAccountName(m.ID)
+		}
+		where := safeAccountName(m.Endpoint)
+		if site := safeAccountName(m.Site); site != "" {
+			where = site + ", " + where
+		}
+		return fmt.Sprintf("%q (%s)", s, where)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "The vault group %q has members marked lost, which are left out:", safeAccountName(d.Name))
+	for _, m := range d.Lost {
+		b.WriteString("\n  - " + name(m))
+		if r := safeAccountName(m.LostReason); r != "" {
+			fmt.Fprintf(&b, ": %q", r)
+		}
+	}
+	fmt.Fprintf(&b, "\nWhat is read or approved there covers the other %d:", len(d.Members))
+	for _, m := range d.Members {
+		b.WriteString("\n  - " + name(m))
+	}
+	return b.String()
 }
 
 func appType(a map[string]interface{}) string {

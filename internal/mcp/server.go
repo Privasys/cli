@@ -51,6 +51,9 @@ type Deps struct {
 	// ActedIn names the account a write of this call acted in, or "" when
 	// none was chosen or nothing was written (set by SetAccount's hook).
 	ActedIn func() string
+	// Notes are said after the call's result: a vault group's lost members
+	// left out of what the call did (set by the client's OnLostMembers hook).
+	Notes func() []string
 }
 
 // DepsFunc returns a fresh Deps. It errors only on hard failures (config load),
@@ -239,6 +242,13 @@ func (s *Server) callTool(ctx context.Context, req *rpcRequest) *rpcResponse {
 			r := out.Result.(map[string]interface{})
 			r["content"] = append(r["content"].([]map[string]interface{}),
 				map[string]interface{}{"type": "text", "text": "Acted in account " + acc})
+		}
+	}
+	if d.Notes != nil {
+		for _, n := range d.Notes() {
+			r := out.Result.(map[string]interface{})
+			r["content"] = append(r["content"].([]map[string]interface{}),
+				map[string]interface{}{"type": "text", "text": n})
 		}
 	}
 	return out

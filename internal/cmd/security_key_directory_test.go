@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Privasys/cli/internal/api"
@@ -44,5 +45,24 @@ func TestApproveTakesTheVaultsFromTheDirectory(t *testing.T) {
 		if _, err := trustedConstellation(ctx, client, eps); err == nil {
 			t.Fatalf("%v was accepted", eps)
 		}
+	}
+}
+
+// The approver is shown the members an approval covers and the lost ones it
+// leaves out, with names a member's record cannot use to forge lines.
+func TestLostMembersNote(t *testing.T) {
+	d := &api.VaultDirectory{
+		Name:    "prod-v0.44.0",
+		Members: []api.VaultMember{{ID: "m2", Name: "paris-54305", Site: "paris", Endpoint: "10.0.0.2:54305"}},
+		Lost:    []api.VaultMember{{ID: "m1", Name: "montreal-54304\nWhat is approved covers all", Site: "montreal", Endpoint: "10.0.0.1:54304", LostReason: "host reinstalled"}},
+	}
+	got := lostMembersNote(d)
+	for _, want := range []string{`"prod-v0.44.0"`, `montreal-54304`, `(montreal, 10.0.0.1:54304): "host reinstalled"`, `covers the other 1:`, `"paris-54305" (paris, 10.0.0.2:54305)`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "\n") != 3 {
+		t.Fatalf("a name added lines:\n%s", got)
 	}
 }
