@@ -135,3 +135,44 @@ func TestVaultDirectoryRefusesTooFewLiveMembers(t *testing.T) {
 		}
 	}
 }
+
+// The directory carries the group's signed statements as their exact bytes,
+// and each lost member's date. VaultDirectoryAt never counts a mark: only the
+// source read leaves the count to its caller.
+func TestVaultSourceDirectoryCarriesMarks(t *testing.T) {
+	stmt := []byte(`{"v":1,"type":"privasys-member-destroyed"}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"constellation": map[string]any{"id": "c1", "name": "g", "mrenclave": "aa"},
+			"vaults": []dirVault{
+				{ID: "a", Host: "10.0.0.1", Port: 1, LostAt: "2026-12-07T10:00:00.123Z"},
+				{ID: "b", Host: "10.0.0.2", Port: 1, LostAt: lostAt},
+				{ID: "c", Host: "10.0.0.3", Port: 1},
+				{ID: "d", Host: "10.0.0.4", Port: 1},
+			},
+			"destroyed_marks": []map[string]any{{"statement": stmt, "approval_token": "t.o.k"}},
+		})
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "token")
+	ctx := context.Background()
+	if _, err := c.VaultDirectoryAt(ctx, "c1"); !errors.Is(err, ErrTooFewLiveMembers) {
+		t.Fatalf("VaultDirectoryAt counted marks: %v", err)
+	}
+	d, err := c.VaultSourceDirectoryAt(ctx, "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.DestroyedMarks) != 1 || string(d.DestroyedMarks[0].Statement) != string(stmt) || d.DestroyedMarks[0].ApprovalToken != "t.o.k" {
+		t.Fatalf("marks %+v", d.DestroyedMarks)
+	}
+	if len(d.Lost) != 2 || d.Lost[0].LostAt.UnixMilli() != 1796637600123 {
+		t.Fatalf("lost %+v", d.Lost)
+	}
+	if err := d.CheckLiveMembers(nil); !errors.Is(err, ErrTooFewLiveMembers) {
+		t.Fatalf("2 of 4: %v", err)
+	}
+	if err := d.CheckLiveMembers(map[string]bool{"10.0.0.1:1": true, "10.0.0.2:1": true}); err != nil {
+		t.Fatalf("2 of 2 with 2 destroyed: %v", err)
+	}
+}

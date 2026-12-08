@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"time"
 )
 
 // VaultDirectory is a constellation's addressing: the pin, attestation server
@@ -34,6 +35,17 @@ type VaultDirectory struct {
 	Lost []VaultMember
 	// Threshold is the group's threshold (2 when the directory records none).
 	Threshold int
+	// DestroyedMarks are the signed statements the control plane carries for
+	// the group's lost members (destroyed with their host, or withdrawn).
+	// Unverified: only secrets.VerifyDestroyedMarks makes one count.
+	DestroyedMarks []DestroyedMark
+}
+
+// DestroyedMark is a statement's exact bytes and the step-up token approving
+// them, as the control plane carries it.
+type DestroyedMark struct {
+	Statement     []byte `json:"statement"`
+	ApprovalToken string `json:"approval_token"`
 }
 
 // VaultMember is one member of a vault group, as the directory names it.
@@ -43,6 +55,7 @@ type VaultMember struct {
 	Site       string
 	Endpoint   string
 	LostReason string
+	LostAt     time.Time
 }
 
 // ErrTooFewLiveMembers: with its lost members left out, a vault group has too
@@ -62,6 +75,28 @@ func (c *Client) VaultDirectory(ctx context.Context) (*VaultDirectory, error) {
 // may no longer be the active constellation after a vault roll. An empty id
 // means the active one.
 func (c *Client) VaultDirectoryAt(ctx context.Context, constellationID string) (*VaultDirectory, error) {
+	d, err := c.vaultDirectory(ctx, constellationID)
+	if err != nil {
+		return nil, err
+	}
+	if len(d.Lost) > 0 {
+		if err := d.CheckLiveMembers(nil); err != nil {
+			return nil, err
+		}
+		c.TellLost(d)
+	}
+	return d, nil
+}
+
+// VaultSourceDirectoryAt is VaultDirectoryAt for the group a key is approved
+// on, where the key owner's signed destroyed marks may count. It does not
+// check the group's members: the caller verifies the marks against the key's
+// policy, then calls CheckLiveMembers and TellLost.
+func (c *Client) VaultSourceDirectoryAt(ctx context.Context, constellationID string) (*VaultDirectory, error) {
+	return c.vaultDirectory(ctx, constellationID)
+}
+
+func (c *Client) vaultDirectory(ctx context.Context, constellationID string) (*VaultDirectory, error) {
 	path := "/api/v1/vaults"
 	if constellationID != "" {
 		path += "?constellation=" + url.QueryEscape(constellationID)
@@ -88,6 +123,7 @@ func (c *Client) VaultDirectoryAt(ctx context.Context, constellationID string) (
 			LostAt     *string `json:"lost_at"`
 			LostReason string  `json:"lost_reason"`
 		} `json:"vaults"`
+		DestroyedMarks []DestroyedMark `json:"destroyed_marks"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return nil, err
@@ -112,26 +148,30 @@ func (c *Client) VaultDirectoryAt(ctx context.Context, constellationID string) (
 		// dial or a disabled flag.
 		if v.LostAt != nil && *v.LostAt != "" {
 			m.LostReason = v.LostReason
+			at, err := time.Parse(time.RFC3339Nano, *v.LostAt)
+			if err != nil {
+				return nil, fmt.Errorf("the directory's lost_at for %s does not read: %w", m.Endpoint, err)
+			}
+			m.LostAt = at
 			d.Lost = append(d.Lost, m)
 			continue
 		}
 		d.Members = append(d.Members, m)
 		d.Endpoints = append(d.Endpoints, m.Endpoint)
 	}
-	if len(d.Lost) > 0 {
-		if err := d.checkLiveMembers(); err != nil {
-			return nil, err
-		}
-		c.tellLost(d)
-	}
+	d.DestroyedMarks = resp.DestroyedMarks
 	return d, nil
 }
 
-// checkLiveMembers refuses a group whose live members, counted as distinct
+// CheckLiveMembers refuses a group whose live members, counted as distinct
 // member ids, are fewer than max(threshold, 2) or not a majority of the group:
 // the counts an admin's source_gone asks for. Past them, an operation waits
 // for that decision rather than going on with what is left.
-func (d *VaultDirectory) checkLiveMembers() error {
+//
+// destroyed names lost members, by endpoint as the directory gives it, that
+// the key owner's verified marks say were destroyed with their host: they
+// leave the group's count entirely.
+func (d *VaultDirectory) CheckLiveMembers(destroyed map[string]bool) error {
 	key := func(m VaultMember) string {
 		if m.ID != "" {
 			return m.ID
@@ -144,6 +184,9 @@ func (d *VaultDirectory) checkLiveMembers() error {
 		all[key(m)] = true
 	}
 	for _, m := range d.Lost {
+		if destroyed[m.Endpoint] {
+			continue
+		}
 		all[key(m)] = true
 	}
 	need := d.Threshold
@@ -151,8 +194,8 @@ func (d *VaultDirectory) checkLiveMembers() error {
 		need = 2
 	}
 	if len(live) < need || 2*len(live) <= len(all) {
-		return fmt.Errorf("%w: the vault group %s has %d of its %d members left after %d marked lost, and needs at least %d and a majority. Moving its keys past the lost members needs an admin's source_gone",
-			ErrTooFewLiveMembers, d.Name, len(live), len(all), len(d.Lost), need)
+		return fmt.Errorf("%w: the vault group %s has %d of its %d counted members left after %d marked lost (%d of them destroyed, per the key owner's statements), and needs at least %d and a majority. Its keys wait for an admin's source_gone or the owner's statements",
+			ErrTooFewLiveMembers, d.Name, len(live), len(all), len(d.Lost), len(destroyed), need)
 	}
 	return nil
 }

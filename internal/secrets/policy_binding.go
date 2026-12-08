@@ -7,6 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
+
+	"github.com/Privasys/cli/internal/api"
 
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 )
@@ -55,6 +58,114 @@ type KeyTarget struct {
 	AttServer string
 	AttToken  string
 	Bearer    string // a token the key's vaults accept, to read its policy
+	// Source, when set, is the group the key is approved on, read with
+	// VaultSourceDirectoryAt: its lost members are counted here, where the
+	// key owner's destroyed marks may count. Never set for a key creation or
+	// a group a key moves to.
+	Source *SourceGroup
+}
+
+// SourceGroup is the group a key is approved on, and what its destroyed marks
+// are checked with.
+type SourceGroup struct {
+	Dir *api.VaultDirectory
+	// Issuer is the CLI's identity provider: a mark counts only when the
+	// key's owner is a subject there.
+	Issuer string
+	// Audience is the platform audience of the CLI's environment.
+	Audience string
+	// Keys fetches the issuer's signing keys, only when there are marks.
+	Keys func(ctx context.Context) (TokenVerifier, error)
+	// Report is told the marks that count and the reasons others do not.
+	Report func(counted []DestroyedMember, refused []string)
+	// Tell is told about the group's lost members once the count passes.
+	Tell func(*api.VaultDirectory)
+	Now  func() time.Time
+}
+
+// countSource checks the group a key is approved on: with its lost members
+// left out, and those its owner's verified marks say were destroyed taken out
+// of the count, enough members must be left (api.CheckLiveMembers).
+func countSource(ctx context.Context, s *SourceGroup, policy vault.KeyPolicy) error {
+	d := s.Dir
+	if d == nil || len(d.Lost) == 0 {
+		return nil
+	}
+	destroyed := map[string]bool{}
+	if len(d.DestroyedMarks) > 0 {
+		counted, refused := verifySourceMarks(ctx, s, policy)
+		for _, m := range d.Lost {
+			if n, err := NormEndpoint(m.Endpoint); err == nil {
+				if _, ok := counted[n]; ok {
+					destroyed[m.Endpoint] = true
+				}
+			}
+		}
+		if s.Report != nil {
+			var list []DestroyedMember
+			for _, m := range d.Lost {
+				if n, err := NormEndpoint(m.Endpoint); err == nil {
+					if dm, ok := counted[n]; ok {
+						list = append(list, dm)
+					}
+				}
+			}
+			s.Report(list, refused)
+		}
+	}
+	if err := d.CheckLiveMembers(destroyed); err != nil {
+		return err
+	}
+	if s.Tell != nil {
+		s.Tell(d)
+	}
+	return nil
+}
+
+// verifySourceMarks verifies the group's marks against the key's owner. When
+// none can be checked, every mark counts as nothing, with the reason.
+func verifySourceMarks(ctx context.Context, s *SourceGroup, policy vault.KeyPolicy) (map[string]DestroyedMember, []string) {
+	d := s.Dir
+	none := func(why string) (map[string]DestroyedMember, []string) {
+		return nil, []string{fmt.Sprintf("the %d destroyed marks of %s are not counted: %s", len(d.DestroyedMarks), d.Name, why)}
+	}
+	owner := policy.Principals.Owner.Oidc
+	switch {
+	case owner == nil || owner.Issuer == "" || owner.Sub == "":
+		return none("the key's owner is not a subject of an identity provider")
+	case owner.Issuer != s.Issuer:
+		return none(fmt.Sprintf("the key's owner is at %s, not at this CLI's identity provider %s", owner.Issuer, s.Issuer))
+	case s.Keys == nil:
+		return none("no key set to check them with")
+	}
+	verify, err := s.Keys(ctx)
+	if err != nil {
+		return none(err.Error())
+	}
+	c := DestroyedCheck{
+		GroupID: d.ID, Members: map[string]bool{}, Lost: map[string]time.Time{},
+		OwnerIssuer: owner.Issuer, OwnerSub: owner.Sub, Audience: s.Audience,
+		Verify: verify, Now: time.Now(),
+	}
+	if s.Now != nil {
+		c.Now = s.Now()
+	}
+	for _, m := range d.Members {
+		if n, err := NormEndpoint(m.Endpoint); err == nil {
+			c.Members[n] = true
+		}
+	}
+	for _, m := range d.Lost {
+		if n, err := NormEndpoint(m.Endpoint); err == nil {
+			c.Members[n] = true
+			c.Lost[n] = m.LostAt
+		}
+	}
+	marks := make([]DestroyedMark, 0, len(d.DestroyedMarks))
+	for _, m := range d.DestroyedMarks {
+		marks = append(marks, DestroyedMark{Statement: m.Statement, ApprovalToken: m.ApprovalToken})
+	}
+	return VerifyDestroyedMarks(marks, c)
 }
 
 // ErrPolicyUnreadable: none of a key's vaults returned its policy, so whether
@@ -97,6 +208,11 @@ func KeyApproval(ctx context.Context, t KeyTarget, op vault.Operation) (binding 
 	}
 	if policy == nil {
 		return 0, nil, 0, fmt.Errorf("%w (%s)", ErrPolicyUnreadable, t.Handle)
+	}
+	if t.Source != nil {
+		if err := countSource(ctx, t.Source, *policy); err != nil {
+			return 0, nil, 0, err
+		}
 	}
 	binding, err = BindingVersion(*policy, op)
 	if err != nil || binding != 2 {

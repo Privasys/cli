@@ -42,7 +42,7 @@ func TestAKeyWithAStepUpIsPreparedForV2(t *testing.T) {
 	f := newFakeRoll(t)
 	onV2(t, aHandle)
 	client := api.New(f.srv.URL, "admin")
-	targets, err := releaseTargets(context.Background(), client, "", "enc-1", "m1", "tdx-v9", nil, io.Discard)
+	targets, err := releaseTargets(context.Background(), client, "", "enc-1", "m1", "tdx-v9", nil, io.Discard, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestAManagerKeyWithoutItsVaultsIsRefused(t *testing.T) {
 		f.serve(w, r)
 	})
 	client := api.New(f.srv.URL, "admin")
-	_, err := prepareManagerKey(context.Background(), client, "", "enc-1", "m1", "tdx-v9")
+	_, err := prepareManagerKey(context.Background(), client, "", "enc-1", "m1", "tdx-v9", nil)
 	if err == nil || !strings.Contains(err.Error(), "does not name the vaults") {
 		t.Fatalf("err = %v", err)
 	}

@@ -79,7 +79,8 @@ Name the platform with --prod or --test: a roll is for one of them.`,
 				return fmt.Errorf("%s is a %s enclave: runtime releases apply to TDX hosts", name, tee)
 			}
 			fmt.Fprintf(out, "Platform: %s\nEnclave:  %s (%s)\nRelease:  %s\n", env.Cfg.Endpoint, name, enclaveID, release)
-			targets, err := releaseTargets(ctx, client, env.Cfg.Issuer, enclaveID, name, release, exclude, out)
+			sources := func(d *api.VaultDirectory) *secrets.SourceGroup { return sourceGroup(out, env, client, d) }
+			targets, err := releaseTargets(ctx, client, env.Cfg.Issuer, enclaveID, name, release, exclude, out, sources)
 			if err != nil {
 				return err
 			}
@@ -150,7 +151,10 @@ func releaseLabel(release, enclave string) string {
 
 // releaseTargets lists what a roll of this enclave must promote: its manager
 // key first, then each app with a vault-backed key.
-func releaseTargets(ctx context.Context, client *api.Client, issuer, enclaveID, enclaveName, release string, exclude []string, out io.Writer) ([]approvalTarget, error) {
+//
+// sources, when set, makes the manager key's group a source group, where the
+// key owner's destroyed marks may count; nil reads it with VaultDirectoryAt.
+func releaseTargets(ctx context.Context, client *api.Client, issuer, enclaveID, enclaveName, release string, exclude []string, out io.Writer, sources func(*api.VaultDirectory) *secrets.SourceGroup) ([]approvalTarget, error) {
 	placed, err := client.ListEnclaveApps(ctx, enclaveID)
 	if err != nil {
 		return nil, err
@@ -158,7 +162,7 @@ func releaseTargets(ctx context.Context, client *api.Client, issuer, enclaveID, 
 	targets := []approvalTarget{{
 		Name: "manager /data key",
 		Prepare: func(ctx context.Context) ([]*approvalOp, error) {
-			return prepareManagerKey(ctx, client, issuer, enclaveID, enclaveName, release)
+			return prepareManagerKey(ctx, client, issuer, enclaveID, enclaveName, release, sources)
 		},
 		Preview: func(ctx context.Context) ([]approvalPreview, error) {
 			return previewManagerKey(ctx, client, enclaveID, enclaveName)
@@ -247,7 +251,7 @@ func previewAppKeys(ctx context.Context, client *api.Client, appID, deploymentID
 	return ops, nil
 }
 
-func prepareManagerKey(ctx context.Context, client *api.Client, issuer, enclaveID, enclaveName, release string) ([]*approvalOp, error) {
+func prepareManagerKey(ctx context.Context, client *api.Client, issuer, enclaveID, enclaveName, release string, sources func(*api.VaultDirectory) *secrets.SourceGroup) ([]*approvalOp, error) {
 	staged, err := client.StageDataKey(ctx, enclaveID, release)
 	if err != nil {
 		return nil, fmt.Errorf("stage: %w", err)
@@ -285,11 +289,19 @@ func prepareManagerKey(ctx context.Context, client *api.Client, issuer, enclaveI
 	if cid == "" {
 		return nil, fmt.Errorf("the platform does not name the vaults of the manager key %s, so its policy cannot be read", handle)
 	}
-	dir, err := client.VaultDirectoryAt(ctx, cid)
+	var dir *api.VaultDirectory
+	if sources != nil {
+		dir, err = client.VaultSourceDirectoryAt(ctx, cid)
+	} else {
+		dir, err = client.VaultDirectoryAt(ctx, cid)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("the manager key's vaults: %w", err)
 	}
 	t := secrets.KeyTarget{Handle: handle, Endpoints: dir.Endpoints, MRENCLAVE: dir.MRENCLAVE, AttServer: dir.AttestationServer}
+	if sources != nil {
+		t.Source = sources(dir)
+	}
 	v2, err := promoteV2(ctx, issuer, audience, t, digest, policyVersion, display)
 	if err != nil {
 		return nil, err

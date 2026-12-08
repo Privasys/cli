@@ -23,18 +23,21 @@ import (
 type policyKey struct {
 	Handle, MRENCLAVE, AttServer, Audience string
 	Endpoints                              []string
+	// Dir is the key's group when the directory named it: the group the
+	// change is approved on, where destroyed marks may count.
+	Dir *api.VaultDirectory
 }
 
 // policyKeyFor finds the key's constellation: the one the control plane names,
 // else the app's vault-export target (its key's home).
 func policyKeyFor(ctx context.Context, client *api.Client, appID string, pa *api.PolicyApproval) (*policyKey, error) {
 	if pa.ConstellationID != "" {
-		d, err := client.VaultDirectoryAt(ctx, pa.ConstellationID)
+		d, err := client.VaultSourceDirectoryAt(ctx, pa.ConstellationID)
 		if err != nil {
 			return nil, fmt.Errorf("find the key's vaults: %w", err)
 		}
 		return &policyKey{Handle: pa.Handle, MRENCLAVE: d.MRENCLAVE, AttServer: d.AttestationServer,
-			Audience: d.OIDCAudience, Endpoints: d.Endpoints}, nil
+			Audience: d.OIDCAudience, Endpoints: d.Endpoints, Dir: d}, nil
 	}
 	tgt, err := client.GetVaultExportTarget(ctx, appID)
 	if err != nil {
@@ -110,8 +113,12 @@ func approvePolicyChange(cmd *cobra.Command, env *Env, client *api.Client, appID
 		return "", err
 	}
 	attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
-	binding, ids, policyVersion, err := secrets.KeyApproval(ctx, secrets.KeyTarget{Handle: key.Handle, Endpoints: key.Endpoints,
-		MRENCLAVE: key.MRENCLAVE, AttServer: key.AttServer, AttToken: attTok, Bearer: vaultTok}, vault.OpUpdatePolicy)
+	target := secrets.KeyTarget{Handle: key.Handle, Endpoints: key.Endpoints,
+		MRENCLAVE: key.MRENCLAVE, AttServer: key.AttServer, AttToken: attTok, Bearer: vaultTok}
+	if key.Dir != nil {
+		target.Source = sourceGroup(cmd.ErrOrStderr(), env, client, key.Dir)
+	}
+	binding, ids, policyVersion, err := secrets.KeyApproval(ctx, target, vault.OpUpdatePolicy)
 	if err != nil {
 		return "", err
 	}

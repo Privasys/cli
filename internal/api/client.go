@@ -52,7 +52,8 @@ func (c *Client) OnLostMembers(fn func(*VaultDirectory)) {
 	}
 }
 
-func (c *Client) tellLost(d *VaultDirectory) {
+// TellLost tells, once per group, about a group's lost members (OnLostMembers).
+func (c *Client) TellLost(d *VaultDirectory) {
 	if c.lost == nil || len(d.Lost) == 0 {
 		return
 	}

@@ -74,7 +74,7 @@ func approveAndDeleteOldKey(cmd *cobra.Command, env *Env, client *api.Client, ap
 	if err := checkDeleteApproval(appID, res, da); err != nil {
 		return fmt.Errorf("refusing the delete: %w", err)
 	}
-	d, err := client.VaultDirectoryAt(ctx, da.ConstellationID)
+	d, err := client.VaultSourceDirectoryAt(ctx, da.ConstellationID)
 	if err != nil {
 		return fmt.Errorf("the old key's vaults: %w", err)
 	}
@@ -93,7 +93,8 @@ func approveAndDeleteOldKey(cmd *cobra.Command, env *Env, client *api.Client, ap
 	// The identities and version come from the old key's vaults, never from
 	// the control plane's bundle.
 	binding, ids, policyVersion, err := secrets.KeyApproval(ctx, secrets.KeyTarget{Handle: da.Handle, Endpoints: d.Endpoints,
-		MRENCLAVE: d.MRENCLAVE, AttServer: d.AttestationServer, AttToken: attTok, Bearer: vaultTok}, vault.OpDeleteKey)
+		MRENCLAVE: d.MRENCLAVE, AttServer: d.AttestationServer, AttToken: attTok, Bearer: vaultTok,
+		Source: sourceGroup(cmd.ErrOrStderr(), env, client, d)}, vault.OpDeleteKey)
 	if err != nil {
 		return err
 	}
@@ -215,7 +216,7 @@ on it, and this command is run again with --approval-proof.`,
 			if err != nil {
 				return err
 			}
-			d, err := client.VaultDirectoryAt(ctx, constellation)
+			d, err := client.VaultSourceDirectoryAt(ctx, constellation)
 			if err != nil {
 				return fmt.Errorf("the old key's vaults: %w", err)
 			}
@@ -229,7 +230,8 @@ on it, and this command is run again with --approval-proof.`,
 			}
 			attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
 			_, ids, version, err := secrets.KeyApproval(ctx, secrets.KeyTarget{Handle: oldHandle, Endpoints: d.Endpoints,
-				MRENCLAVE: d.MRENCLAVE, AttServer: d.AttestationServer, AttToken: attTok, Bearer: vaultTok}, vault.OpDeleteKey)
+				MRENCLAVE: d.MRENCLAVE, AttServer: d.AttestationServer, AttToken: attTok, Bearer: vaultTok,
+				Source: sourceGroup(cmd.ErrOrStderr(), env, client, d)}, vault.OpDeleteKey)
 			if err != nil {
 				return err
 			}
