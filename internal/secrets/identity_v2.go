@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 )
@@ -75,6 +77,26 @@ func ConstellationIdentities(ctx context.Context, endpoints []string, mrenclave,
 
 // BillingID is the vault's billing configuration id.
 func (p PinnedIdentity) BillingID() string { return p.id.BillingID }
+
+// Build is the vault's build (MRENCLAVE), lowercase hex, as read over its
+// pinned connection.
+func (p PinnedIdentity) Build() string { return strings.ToLower(p.id.MRENCLAVE) }
+
+// VaultBuilds names the builds of the vaults an approval names, distinct,
+// sorted and joined by commas: one, unless the vaults disagree. The Wallet
+// approves the vaults of one published release at a time.
+func (a ApprovalV2) VaultBuilds() string {
+	seen := map[string]bool{}
+	var builds []string
+	for _, id := range a.Identities {
+		if b := id.Build(); !seen[b] {
+			seen[b] = true
+			builds = append(builds, b)
+		}
+	}
+	sort.Strings(builds)
+	return strings.Join(builds, ",")
+}
 
 // memberIDs is the member id of each identity.
 func memberIDs(ids []PinnedIdentity) []string {

@@ -309,7 +309,12 @@ func (r *approvalRun) approveAndApply(ctx context.Context, ops []*approvalOp) ([
 	}
 	// One approval per audience: the identity provider issues a batch's tokens
 	// for one audience, and the operations may go to vaults of different ones.
+	// And one per vault build: the Wallet approves the vaults of one published
+	// release at a time, so keys on groups of different builds are asked apart.
 	groups := groupByAudience(ops)
+	if n := v2Builds(groups); n > 1 {
+		fmt.Fprintf(r.Out, "\nThe keys are on vaults of %d different builds: one approval for each.\n", n)
+	}
 	var done []approvalResult
 	for g, group := range groups {
 		if len(groups) > 1 {
@@ -341,15 +346,16 @@ func (r *approvalRun) approveAndApply(ctx context.Context, ops []*approvalOp) ([
 	return done, nil
 }
 
-// groupByAudience splits ops by audience, and by kind of approval (one batch
-// is of binding v2 approvals or of plain ones), keeping their order.
+// groupByAudience splits ops by audience, by kind of approval (one batch is
+// of binding v2 approvals or of plain ones), and, for binding v2, by the
+// build of the vaults the operation names, keeping their order.
 func groupByAudience(ops []*approvalOp) [][]*approvalOp {
 	var groups [][]*approvalOp
 	at := map[string]int{}
 	for _, op := range ops {
 		key := op.Audience
 		if op.V2 != nil {
-			key += "\x00v2"
+			key += "\x00v2\x00" + v2Build(op.V2)
 		}
 		if op.App != nil {
 			key += "\x00app"
@@ -363,6 +369,21 @@ func groupByAudience(ops []*approvalOp) [][]*approvalOp {
 		groups[i] = append(groups[i], op)
 	}
 	return groups
+}
+
+// v2Build names the builds of the vaults a binding v2 approval names.
+var v2Build = func(a *secrets.ApprovalV2) string { return a.VaultBuilds() }
+
+// v2Builds counts the distinct vault builds among the groups' binding v2
+// approvals.
+func v2Builds(groups [][]*approvalOp) int {
+	seen := map[string]bool{}
+	for _, g := range groups {
+		if len(g) > 0 && g[0].V2 != nil {
+			seen[v2Build(g[0].V2)] = true
+		}
+	}
+	return len(seen)
 }
 
 // approveBatch asks for one batch approval of ops (all of one audience) and

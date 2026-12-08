@@ -99,3 +99,28 @@ func TestAManagerKeyWithoutItsVaultsIsRefused(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// Keys on vaults of different builds are approved apart: the Wallet approves
+// the vaults of one published release at a time.
+func TestV2ApprovalsAreSplitByVaultBuild(t *testing.T) {
+	builds := map[*secrets.ApprovalV2]string{}
+	saved := v2Build
+	defer func() { v2Build = saved }()
+	v2Build = func(a *secrets.ApprovalV2) string { return builds[a] }
+	op := func(handle, build string) *approvalOp {
+		a := &secrets.ApprovalV2{Handle: handle}
+		builds[a] = build
+		return &approvalOp{BatchEntry: secrets.BatchEntry{Operation: "promote", Handle: handle}, Audience: "aud", V2: a}
+	}
+	mgr, app, cred := op("mgr", "273f90ce"), op("app", "3bad881b"), op("cred", "3bad881b")
+	groups := groupByAudience([]*approvalOp{mgr, app, cred})
+	if len(groups) != 2 || len(groups[0]) != 1 || groups[0][0] != mgr || len(groups[1]) != 2 || groups[1][1] != cred {
+		t.Fatalf("groups: %+v", groups)
+	}
+	if n := v2Builds(groups); n != 2 {
+		t.Fatalf("%d builds", n)
+	}
+	if groups := groupByAudience([]*approvalOp{app, cred}); len(groups) != 1 {
+		t.Fatalf("one build split: %d", len(groups))
+	}
+}
