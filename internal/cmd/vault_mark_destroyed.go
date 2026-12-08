@@ -26,7 +26,7 @@ func newVaultMarkDestroyedCmd() *cobra.Command {
 	var group, endpoint, evidence string
 	var withdraw bool
 	cmd := &cobra.Command{
-		Use:   "mark-destroyed --group <id> --endpoint <host:port> --evidence <text>",
+		Use:   "mark-destroyed --group <id> --member <host:port> --evidence <text>",
 		Short: "State, by your approval, that a lost vault member was destroyed with its host",
 		Long: `Signs, by your approval in the Wallet, that one lost member of a vault group
 was destroyed with its host, so it holds nothing. A key on that group whose
@@ -47,7 +47,7 @@ lost can be named, and one that still answers as a vault is refused.
 				return err
 			}
 			if group == "" || endpoint == "" || evidence == "" {
-				return usagef("--group, --endpoint and --evidence are required")
+				return usagef("--group, --member and --evidence are required")
 			}
 			client, err := apiClient(cmd, env)
 			if err != nil {
@@ -130,7 +130,8 @@ lost can be named, and one that still answers as a vault is refused.
 	}
 	f := cmd.Flags()
 	f.StringVar(&group, "group", "", "the vault group (constellation id)")
-	f.StringVar(&endpoint, "endpoint", "", "the lost member, host:port as the group names it")
+	// Not --endpoint: that is the global flag naming the platform.
+	f.StringVar(&endpoint, "member", "", "the lost member, host:port as the group names it")
 	f.StringVar(&evidence, "evidence", "", "what shows the member was destroyed, one line, shown on the card")
 	f.BoolVar(&withdraw, "withdraw", false, "withdraw an earlier statement about this member")
 	return cmd

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/zalando/go-keyring"
 
 	"github.com/Privasys/cli/internal/auth"
@@ -288,6 +289,47 @@ func TestChoosePlatform(t *testing.T) {
 		}
 		if err != nil || cfg.Endpoint != c.endpoint || cfg.PlatformAudience() != c.aud || from != c.from {
 			t.Errorf("%q: %s %s from %q (%v)", c.args, cfg.Endpoint, cfg.PlatformAudience(), from, err)
+		}
+	}
+}
+
+// No command has a flag of its own named like a global one: it would be read
+// as the global flag too (v0.78.0's mark-destroyed --endpoint was taken for
+// the platform's address).
+func TestNoFlagShadowsAGlobalFlag(t *testing.T) {
+	root := NewRoot()
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		c.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
+			if root.PersistentFlags().Lookup(f.Name) != nil {
+				t.Errorf("%s has its own --%s, the name of a global flag", c.CommandPath(), f.Name)
+			}
+		})
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(root)
+}
+
+// mark-destroyed names its member with --member, so --prod and --test choose
+// the platform with it.
+func TestMarkDestroyedChoosesThePlatform(t *testing.T) {
+	t.Setenv("PRIVASYS_ENDPOINT", "")
+	for args, want := range map[string]string{
+		"--prod --member 141.94.219.130:54304": config.DefaultEndpoint,
+		"--test --member 141.94.219.130:54304": config.TestEndpoint,
+	} {
+		cmd, _, _ := NewRoot().Find([]string{"vault", "mark-destroyed"})
+		if err := cmd.ParseFlags(strings.Fields(args)); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Configuration{Endpoint: config.TestEndpoint}
+		if _, err := choosePlatform(cmd, &cfg); err != nil || cfg.Endpoint != want {
+			t.Errorf("%q: %s (%v)", args, cfg.Endpoint, err)
+		}
+		if m, _ := cmd.Flags().GetString("member"); m != "141.94.219.130:54304" {
+			t.Errorf("%q: member %q", args, m)
 		}
 	}
 }
