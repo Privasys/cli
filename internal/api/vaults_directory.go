@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"time"
 )
@@ -218,4 +219,13 @@ func (c *Client) LiveVaultConstellations(ctx context.Context) ([]LiveConstellati
 		return nil, err
 	}
 	return resp.Constellations, nil
+}
+
+// StoreDestroyedMark hands a signed destroyed mark to the control plane, which
+// stores and carries it (POST /api/v1/admin/vault-constellations/{id}/destroyed-marks,
+// manager role). It cannot make one: only the key owner's step-up does.
+func (c *Client) StoreDestroyedMark(ctx context.Context, constellationID string, m DestroyedMark) (map[string]interface{}, error) {
+	var out map[string]interface{}
+	err := c.do(ctx, http.MethodPost, "/api/v1/admin/vault-constellations/"+url.PathEscape(constellationID)+"/destroyed-marks", m, &out)
+	return out, err
 }

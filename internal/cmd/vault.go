@@ -32,7 +32,7 @@ material. Each vault is billed to your account; the number of vaults you may
 create is set by your plan.`,
 	}
 	c.AddCommand(newVaultCreateCmd(), newVaultListCmd(), newVaultRmCmd(), newVaultKeyCmd(), newVaultServeCmd(), newVaultIdentityCmd(),
-		newVaultCredentialCmd(), newVaultApproveCmd())
+		newVaultCredentialCmd(), newVaultApproveCmd(), newVaultMarkDestroyedCmd())
 	return c
 }
 
