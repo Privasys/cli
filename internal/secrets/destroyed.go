@@ -214,15 +214,19 @@ func verifyDestroyedMark(m DestroyedMark, c DestroyedCheck) (DestroyedMember, bo
 		return DestroyedMember{}, false, err
 	}
 	// What the card showed as remaining must be members of this group,
-	// other than the one marked, each once.
+	// other than the one marked, each once, and none of them lost: the key
+	// must not be said to move with a member that is itself gone.
 	seen := map[string]bool{}
 	for _, r := range st.Remaining {
 		rep, err := NormEndpoint(r.Endpoint)
+		_, repLost := c.Lost[rep]
 		switch {
 		case err != nil || strings.TrimSpace(r.Name) == "":
 			return DestroyedMember{}, false, errors.New("it names a remaining member without a name or address")
 		case !c.Members[rep] || rep == ep || seen[rep]:
 			return DestroyedMember{}, false, fmt.Errorf("it names %s as remaining, which is not another member of this group", r.Endpoint)
+		case repLost:
+			return DestroyedMember{}, false, fmt.Errorf("it names %s as remaining, which is marked lost", r.Endpoint)
 		}
 		seen[rep] = true
 	}

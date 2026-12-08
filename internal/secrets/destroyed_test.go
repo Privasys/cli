@@ -146,6 +146,7 @@ func TestDestroyedMarkRefusals(t *testing.T) {
 		"itself remaining":      s.mark(t, with("remaining", []map[string]string{{"name": "x", "endpoint": "10.0.0.1:54304"}}), nil),
 		"remaining twice":       s.mark(t, with("remaining", []map[string]string{{"name": "x", "endpoint": "10.0.0.3:54304"}, {"name": "y", "endpoint": "10.0.0.3:54304"}}), nil),
 		"remaining outsider":    s.mark(t, with("remaining", []map[string]string{{"name": "x", "endpoint": "10.9.9.9:1"}}), nil),
+		"a lost one remaining":  s.mark(t, with("remaining", []map[string]string{{"name": "lon-54304", "endpoint": "10.0.0.3:54304"}, {"name": "montreal-54304", "endpoint": "10.0.0.2:54304"}}), nil),
 		"an unknown field":      s.mark(t, with("extra", true), nil),
 		"no stated_at":          s.mark(t, without("stated_at"), nil),
 		"another type":          s.mark(t, with("type", "privasys-member-gone"), nil),
