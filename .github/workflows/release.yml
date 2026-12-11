@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: Privasys/ra-tls-clients
-          ref: 5b5b20c2132397922cbb2d952c8f90622693f2aa # v1.0.0
+          ref: ed34a0a99f620b7b34f9db5079f8926a5a7cba9c # main after v1.0.0: KeyExchangeGroup
           path: ra-tls-clients
 
       - name: Checkout enclave-vaults-client (sibling for the go.mod replace)
@@ -79,10 +79,10 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: Privasys/ra-tls-clients
-          # v1.0.0 (pinned by commit; a tag can move): every listed attestation
+          # Pinned by commit (a tag can move). v1.0.0 and later: every listed attestation
           # server must confirm the quote, and
           # there is no way to verify with none.
-          ref: 5b5b20c2132397922cbb2d952c8f90622693f2aa # v1.0.0
+          ref: ed34a0a99f620b7b34f9db5079f8926a5a7cba9c # main after v1.0.0: KeyExchangeGroup
           path: ra-tls-clients
 
       - name: Checkout enclave-vaults-client (sibling for the go.mod replace)

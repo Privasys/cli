@@ -168,10 +168,15 @@ func directTable(r *ratls.Result) output.Table {
 	rows := [][]string{
 		{"host", r.Host},
 		{"tls", r.TLSVersion + " " + r.CipherSuite},
+	}
+	if r.KeyExchangeGroup != "" {
+		rows = append(rows, []string{"key exchange", r.KeyExchangeGroup})
+	}
+	rows = append(rows, [][]string{
 		{"quote type", r.QuoteType},
 		{"challenged", fmt.Sprintf("%t", r.Challenged)},
 		{"pubkey_sha256", r.PubKeySHA256},
-	}
+	}...)
 	if r.QuoteStatus != "" {
 		rows = append(rows, []string{"quote status", r.QuoteStatus})
 	}

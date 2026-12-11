@@ -27,14 +27,17 @@ type OID struct {
 
 // Result is the outcome of a direct, client-side attestation.
 type Result struct {
-	Host          string `json:"host"`
-	TLSVersion    string `json:"tls_version"`
-	CipherSuite   string `json:"cipher_suite"`
-	Challenged    bool   `json:"challenged"`
-	NonceHex      string `json:"nonce_hex,omitempty"`
-	QuoteType     string `json:"quote_type"`
-	QuoteOID      string `json:"quote_oid"`
-	ReportDataHex string `json:"report_data_hex,omitempty"`
+	Host        string `json:"host"`
+	TLSVersion  string `json:"tls_version"`
+	CipherSuite string `json:"cipher_suite"`
+	// KeyExchangeGroup is the negotiated TLS key-exchange group, e.g.
+	// X25519MLKEM768 (hybrid post-quantum).
+	KeyExchangeGroup string `json:"key_exchange_group,omitempty"`
+	Challenged       bool   `json:"challenged"`
+	NonceHex         string `json:"nonce_hex,omitempty"`
+	QuoteType        string `json:"quote_type"`
+	QuoteOID         string `json:"quote_oid"`
+	ReportDataHex    string `json:"report_data_hex,omitempty"`
 	// Measurement is what the quote says the enclave booted.
 	Measurement *MeasurementInfo `json:"measurement,omitempty"`
 	// AppChecked is true when the evidence was also checked against the app's
@@ -164,10 +167,11 @@ func Verify(ctx context.Context, p Params) (*Result, error) {
 	defer client.Close()
 
 	res := &Result{
-		Host:        fmt.Sprintf("%s:%d", p.Host, p.Port),
-		TLSVersion:  client.TLSVersion(),
-		CipherSuite: client.CipherSuite(),
-		Challenged:  len(p.Challenge) > 0,
+		Host:             fmt.Sprintf("%s:%d", p.Host, p.Port),
+		TLSVersion:       client.TLSVersion(),
+		CipherSuite:      client.CipherSuite(),
+		KeyExchangeGroup: client.KeyExchangeGroup(),
+		Challenged:       len(p.Challenge) > 0,
 	}
 	if ev := client.Evidence(); ev != nil && len(ev.Context) > 0 {
 		res.NonceHex = hex.EncodeToString(ev.Context)
