@@ -52,6 +52,7 @@ func newAppsCreateCmd() *cobra.Command {
 		enclave                        string
 		size                           string
 		keyProvider                    string
+		exportable                     bool
 	)
 	cmd := &cobra.Command{
 		Use:   "create --name <name> --source <upload|github|package|cloud_image> [flags]",
@@ -88,6 +89,14 @@ func newAppsCreateCmd() *cobra.Command {
 				body["container_storage"] = true
 			}
 			putStr(body, "key_provider", keyProvider)
+			if exportable {
+				switch keyProvider {
+				case "", "enclave_generated", "byok":
+				default:
+					return fmt.Errorf("--exportable is for the platform default key and byok keys, not --key-provider %s", keyProvider)
+				}
+				body["vault_key_exportable"] = true
+			}
 			if size != "" {
 				slug, err := normalizeInstanceSize(size)
 				if err != nil {
@@ -101,10 +110,18 @@ func newAppsCreateCmd() *cobra.Command {
 			}
 			app, err := client.CreateApp(cmd.Context(), body)
 			if err != nil {
+				if exportable {
+					return fmt.Errorf("the platform refused an exportable key: %w", err)
+				}
 				return err
 			}
 			if !env.Quiet {
 				output.Success(os.Stderr, "Created app %s (%s)", output.Str(app, "name"), output.Str(app, "id"))
+				if exportable {
+					if v, ok := app["vault_key_exportable"].(bool); !ok || !v {
+						fmt.Fprintln(os.Stderr, "Note: this platform did not record the key as exportable; it does not take the choice yet.")
+					}
+				}
 			}
 			return output.Emit(env.Format, app, func() output.Table {
 				return kvTable(app, []string{"name", "id", "app_type", "source_type", "status"})
@@ -121,6 +138,7 @@ func newAppsCreateCmd() *cobra.Command {
 	f.StringVar(&image, "image", "", "container image ref (package source)")
 	f.BoolVar(&storage, "storage", false, "request encrypted container storage")
 	f.StringVar(&keyProvider, "key-provider", "", "storage key: byok (you create and hold it: 'apps key create'; required for backups) or the platform default")
+	f.BoolVar(&exportable, "exportable", false, "let the owner, and the members the owner chooses, export the app's storage key (off by default, byok included; fixed for the key's life). A key that is not exportable cannot be recovered by anyone if its vaults are lost: choose this or keep your own byok copy if you need recovery")
 	f.StringVar(&cloudImageName, "cloud-image-name", "", "cloud image name (cloud_image source)")
 	f.StringVar(&cloudChannel, "cloud-image-channel", "", "cloud image channel (cloud_image source)")
 	f.StringVar(&enclave, "enclave", "", "target enclave id")
@@ -927,6 +945,10 @@ DANGER: this writes raw key material to disk. The material is never printed and
 never leaves your machine through this CLI. Depending on policy, export may
 require a fresh WebAuthn step-up from your wallet/passkey.
 
+Only a key created exportable can be exported ('apps create --exportable'), and
+then only by its owner and the members the owner chose. The command reads the
+key's rules first and says so before any approval is asked.
+
 The file is written with 0600 permissions; the command prints only the path and
 a fingerprint, never the key.`,
 		Args: cobra.ExactArgs(1),
@@ -964,6 +986,15 @@ a fingerprint, never the key.`,
 			vaultTok, err := auth.VaultTokenFor(ctx, env.Cfg.Issuer, target.OIDCAudience)
 			if err != nil {
 				return err
+			}
+			// Read the key's rules before any approval is asked: say plainly
+			// when nobody, or not this caller, can export it.
+			refusal, unread := secrets.ExportPrecheck(ctx, target, vaultTok, attTok, env.Cfg.Issuer, sub)
+			if refusal != nil {
+				return refusal
+			}
+			if unread != nil && !env.Quiet {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Could not read the key's rules first (%v); the vaults decide.\n", unread)
 			}
 
 			material, res, err := secrets.Export(ctx, secrets.ExportParams{

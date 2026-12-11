@@ -341,7 +341,8 @@ func (s *Server) registerTools() {
 			Name: "apps_export_key",
 			Description: "Export an app's data encryption key (owned by the signed-in app owner) to a LOCAL FILE. DANGEROUS: writes raw key material to disk. " +
 				"The key is NEVER returned to you — only the file path and a fingerprint. Confirm with the human first. " +
-				"Depending on policy this may require a WebAuthn step-up the owner approves in their wallet; you cannot approve it.",
+				"Depending on policy this may require a WebAuthn step-up the owner approves in their wallet; you cannot approve it. " +
+				"Only a key created exportable can be exported, by its owner and the members the owner chose; the tool says so plainly when the key is not exportable or the caller is not an exporter.",
 			Schema: obj(map[string]interface{}{
 				"app_id": strProp("the app id"),
 				"out":    strProp("local file path to write the raw key to (required)"),
@@ -368,6 +369,12 @@ func (s *Server) registerTools() {
 				vaultTok, err := auth.VaultTokenFor(ctx, d.Issuer, target.OIDCAudience)
 				if err != nil {
 					return nil, err
+				}
+				// Say plainly when nobody, or not this caller, can export the
+				// key, before any approval is asked. A rules read that fails
+				// leaves the answer to the vaults.
+				if refusal, _ := secrets.ExportPrecheck(ctx, target, vaultTok, attTok, d.Issuer, sub); refusal != nil {
+					return nil, refusal
 				}
 				material, res, err := secrets.Export(ctx, secrets.ExportParams{
 					Issuer: d.Issuer, Bearer: vaultTok, Audience: target.OIDCAudience, Sub: sub, Handle: target.Handle,
@@ -874,6 +881,7 @@ func (s *Server) registerTools() {
 				"storage":      boolProp("request encrypted, owner-controlled storage (for apps that hold user data)"),
 				"size":         strProp("container VM size slug: micro|small|medium|large|xlarge (default micro; container apps only, fixed at creation)"),
 				"key_provider": strProp("storage key: omit for the platform default, or byok (container apps with storage only) where the OWNER creates and holds the key with `privasys apps key create` at a terminal, never through a tool. Backups require byok; platform-keyed apps have no backups. A byok app's first deploy is refused (409) until the owner has created its key"),
+				"exportable":   boolProp("let the owner, and the members the owner chooses, export the app's storage key. Off by default, byok included; fixed for the key's life. A key that is not exportable cannot be recovered by anyone if its vaults are lost, so an owner who needs recovery chooses this or byok. Ask the human; never set it on your own"),
 			}, "name", "source_type"),
 			Handler: func(ctx context.Context, d Deps, args map[string]interface{}) (interface{}, error) {
 				name, err := requireStr(args, "name")
@@ -901,6 +909,9 @@ func (s *Server) registerTools() {
 				}
 				if v := argStr(args, "key_provider"); v != "" {
 					body["key_provider"] = v // server validates it (byok: container + storage)
+				}
+				if b, _ := args["exportable"].(bool); b {
+					body["vault_key_exportable"] = true // server validates it (platform default or byok)
 				}
 				// container_port is platform-allocated (app listens on $PORT).
 				return d.Client.CreateApp(ctx, body)
