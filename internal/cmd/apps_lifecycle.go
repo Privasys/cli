@@ -2669,13 +2669,11 @@ Two shapes, which combine:
   --platform      platform identity callers may run on (hex, as
                   "privasys apps attest" reports it; repeatable). Enforced on every
                   caller's quote, pinned ones included.
-  --attestation-server  your own attestation server (https URL): the callers'
-                  quotes are verified there instead of by the Privasys
-                  verifier, so you do not have to trust it. It must answer
-                  the Privasys attestation server API and be reachable on a
-                  public host name; it receives no credential. To keep
-                  Privasys out of the decision entirely, sign the policy
-                  ("privasys apps policy approve").
+  --attestation-server  an attestation server that also verifies callers;
+                  Privasys's always does (https URL). Both must confirm each
+                  caller's quote. It must answer the Privasys attestation
+                  server API and be reachable on a public host name; it
+                  receives no credential.
   --clear         remove the ingress restriction (server-auth only)`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -2722,7 +2720,7 @@ Two shapes, which combine:
 	cmd.Flags().StringVar(&data, "data", "", "allowed-caller JSON (or @file)")
 	cmd.Flags().BoolVar(&anyAttested, "any-attested", false, "admit any attested app (needs --platform)")
 	cmd.Flags().StringArrayVar(&platforms, "platform", nil, "platform identity callers may run on (hex; repeatable)")
-	cmd.Flags().StringVar(&attestationServer, "attestation-server", "", "your own attestation server (https URL) for the callers' quotes")
+	cmd.Flags().StringVar(&attestationServer, "attestation-server", "", "an attestation server that also verifies callers; Privasys's always does (https URL)")
 	cmd.Flags().BoolVar(&clear, "clear", false, "remove the ingress restriction")
 	return cmd
 }

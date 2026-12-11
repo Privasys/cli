@@ -92,9 +92,9 @@ rather than trusting the network.
 
 `apps_allowed_callers` also takes `any_attested` (admit any attested app, honoured
 only together with `platforms`, the hex platform ids callers may run on) and
-`attestation_server` (the owner's own attestation server, an https URL, which
-then verifies the callers' quotes instead of the Privasys one). Each widens or
-moves trust, so set them only on the human's explicit instruction, with the
+`attestation_server` (an https URL: an attestation server that also verifies
+callers' quotes; Privasys's always does, and both must confirm). Each changes
+who is trusted, so set them only on the human's explicit instruction, with the
 values they give. See
 [your own attestation server](https://docs.privasys.org/solutions/enclave-os/attestation/mutual-ra-tls#your-own-attestation-server).
 

@@ -460,7 +460,7 @@ func platformTools() []tool {
 				"and ANY ATTESTED app (any_attested:true), which admits every caller whose evidence verifies and names an app, so the app decides what to do with an unknown caller. " +
 				"any_attested is honoured only with 'platforms': a quote proves a genuine TEE, not whose, so the machines callers may run on are what make it trustworthy. " +
 				"'platforms' are hex platform ids as attest reports them, and are enforced on every caller, pinned ones included. " +
-				"attestation_server names the owner's own attestation server (https URL on a public host, answering the Privasys attestation server API): the callers' quotes are then verified there instead of by the Privasys verifier, and it receives no credential. clear:true removes the restriction, which lets any caller in.",
+				"attestation_server names an attestation server that also verifies callers (https URL on a public host, answering the Privasys attestation server API); Privasys's always does, both must confirm each caller's quote, and it receives no credential. clear:true removes the restriction, which lets any caller in.",
 			Schema: obj(map[string]interface{}{
 				"app_id":       strProp("the app id"),
 				"callers":      strProp("allowed-caller JSON: an entry array, or {\"entries\":[...],\"platforms\":[...]}; omit when using clear"),
@@ -469,7 +469,7 @@ func platformTools() []tool {
 					"type": "array", "items": map[string]interface{}{"type": "string"},
 					"description": "hex platform ids callers may run on (as attest reports them); required with any_attested",
 				},
-				"attestation_server": strProp("your own attestation server (https URL) for the callers' quotes; omit for the Privasys verifier"),
+				"attestation_server": strProp("an attestation server that also verifies callers; Privasys's always does (https URL)"),
 				"clear":              boolProp("remove the ingress restriction"),
 			}, "app_id"),
 			Handler: func(ctx context.Context, d Deps, args map[string]interface{}) (interface{}, error) {
