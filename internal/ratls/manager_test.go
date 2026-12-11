@@ -35,7 +35,7 @@ func TestManagerPolicyPinsTheEnclave(t *testing.T) {
 		t.Fatal(err)
 	}
 	if pol.TEE != rc.TeeTypeTDX || !bytes.Equal(pol.MRTD, p.Runtime.MRTD) || !bytes.Equal(pol.RTMR1, p.Runtime.RTMR1) ||
-		!bytes.Equal(pol.RTMR2, p.Runtime.RTMR2) || pol.AllowDebugImages || pol.QuoteVerification == nil {
+		!bytes.Equal(pol.RTMR2, p.Runtime.RTMR2) || pol.AllowDebugImages || len(pol.QuoteVerification.Base) == 0 {
 		t.Errorf("policy = %+v", pol)
 	}
 	if len(pol.ExpectedOids) != 2 || pol.ExpectedOids[0].OID != rc.OidEnclaveInstanceID ||
@@ -65,7 +65,7 @@ func TestManagerGetRefusesWithoutAFullPin(t *testing.T) {
 		"short RTMR1":   func(p *ManagerParams) { p.Runtime.RTMR1 = p.Runtime.RTMR1[:10] },
 		"no RTMR2":      func(p *ManagerParams) { p.Runtime.RTMR2 = nil },
 		"no att token":  func(p *ManagerParams) { p.AttServerURL, p.AttServerTok = PrivasysAttServer, "" },
-		"no att server": func(p *ManagerParams) { p.AttServerURL = "" },
+		"unsafe att server": func(p *ManagerParams) { p.AttServerURL = "http://as.example/verify" },
 	} {
 		p := validManagerParams()
 		mutate(&p)

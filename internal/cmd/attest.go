@@ -156,7 +156,7 @@ platform: only the quote and what you pin yourself are checked.
 	}
 	cmd.Flags().StringVar(&host, "host", "", "enclave gateway FQDN (default: resolved from the app)")
 	cmd.Flags().BoolVar(&noChallenge, "no-challenge", false, "use deterministic mode instead of a fresh challenge")
-	cmd.Flags().StringVar(&attServer, "att-server", defaultAttServer, "attestation server verify endpoint")
+	cmd.Flags().StringVar(&attServer, "att-server", defaultAttServer, "an attestation server that must also confirm the quote; Privasys's always does")
 	cmd.Flags().StringVar(&mr, "mr", "", "the measurement you expect, as the \"mr\" row prints it (sgx:…, tdx:…:…:… or snp:…)")
 	cmd.Flags().StringArrayVar(&allowedPlatforms, "allowed-platform", nil, "pin the physical machine(s) the evidence may come from (hex platform id; repeatable)")
 	cmd.Flags().BoolVar(&showExt, "extensions", false, "print the certificate's OID extensions")

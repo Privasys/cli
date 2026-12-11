@@ -63,7 +63,7 @@ func TestUnreachableMemberFailsTheIdentityRead(t *testing.T) {
 	}
 	gone := ln.Addr().String()
 	ln.Close() // nothing listens there now
-	_, err = ConstellationIdentities(ctx, []string{gone}, strings.Repeat("ab", 32), "https://as.example", "")
+	_, err = ConstellationIdentities(ctx, []string{gone}, strings.Repeat("ab", 32), "https://as.example", "tok")
 	if err == nil || !strings.Contains(err.Error(), gone) {
 		t.Fatalf("an unreachable member was passed by: %v", err)
 	}

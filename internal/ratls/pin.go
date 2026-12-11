@@ -97,7 +97,7 @@ func codeHash(app, version map[string]interface{}) ([]byte, error) {
 
 // policy is the verification policy for the pin, with the remote quote
 // verification of qv.
-func (p *AppPin) policy(qv *rc.QuoteVerificationConfig) *rc.VerificationPolicy {
+func (p *AppPin) policy(qv rc.QuoteVerification) *rc.VerificationPolicy {
 	// Matched by exact OID: an app-installed value under another arc (Mini
 	// stamps those under 5.2.{n}) can never stand in for these.
 	return p.Measurement.policy(qv,

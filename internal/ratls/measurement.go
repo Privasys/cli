@@ -170,7 +170,7 @@ func (m Measurement) valid() error {
 // policy is a verification policy for exactly this measurement, the quote
 // verified by the attestation server of qv. AllowDebugImages stays false: a
 // non-production image is refused.
-func (m Measurement) policy(qv *rc.QuoteVerificationConfig, oids ...rc.ExpectedOid) *rc.VerificationPolicy {
+func (m Measurement) policy(qv rc.QuoteVerification, oids ...rc.ExpectedOid) *rc.VerificationPolicy {
 	return &rc.VerificationPolicy{
 		TEE: m.TEE, MRENCLAVE: m.MRENCLAVE, MRTD: m.MRTD, RTMR1: m.RTMR1, RTMR2: m.RTMR2, Measurement: m.SNP,
 		QuoteVerification: qv,

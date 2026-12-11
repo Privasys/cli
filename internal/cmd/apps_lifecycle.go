@@ -2364,7 +2364,7 @@ sent.
 	// asked for is now always on.
 	cmd.Flags().BoolVar(&doAttest, "attest", false, "no effect: the quote is always verified with the attestation server")
 	_ = cmd.Flags().MarkHidden("attest")
-	cmd.Flags().StringVar(&attServer, "att-server", defaultAttServer, "attestation server verify endpoint")
+	cmd.Flags().StringVar(&attServer, "att-server", defaultAttServer, "an attestation server that must also confirm the quote; Privasys's always does")
 	cmd.Flags().BoolVar(&noChallenge, "no-challenge", false, "skip the fresh-nonce challenge (deterministic verify)")
 	return cmd
 }

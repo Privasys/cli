@@ -15,7 +15,6 @@ import (
 // before any connection (the address is TEST-NET-1, never dialled).
 func TestCallRefusesWithoutQuoteVerification(t *testing.T) {
 	for name, p := range map[string]CallParams{
-		"no url":    {AttServerTok: "att"},
 		"no token":  {AttServerURL: PrivasysAttServer},
 		"not https": {AttServerURL: "http://as.example/verify", AttServerTok: "att"},
 		"neither":   {},

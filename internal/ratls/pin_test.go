@@ -29,8 +29,8 @@ func TestPinForAContainerOnTDX(t *testing.T) {
 	if p.TEE != rc.TeeTypeTDX || p.MRTD[0] != 0x11 || p.RTMR2[0] != 0x33 || p.AppID[0] != 0x0f || p.CodeHash[0] != 0xab || p.valid() != nil {
 		t.Errorf("pin = %+v", p)
 	}
-	pol := p.policy(&rc.QuoteVerificationConfig{})
-	if pol.QuoteVerification == nil || pol.AllowDebugImages || !bytes.Equal(pol.RTMR1, p.RTMR1) || pol.MRENCLAVE != nil {
+	pol := p.policy(rc.QuoteVerification{Base: rc.PrivasysServers(nil)})
+	if len(pol.QuoteVerification.Base) == 0 || pol.AllowDebugImages || !bytes.Equal(pol.RTMR1, p.RTMR1) || pol.MRENCLAVE != nil {
 		t.Errorf("policy = %+v", pol)
 	}
 	want := map[string][]byte{rc.OidWorkloadAppID: p.AppID, rc.OidWorkloadCodeHash: p.CodeHash}
@@ -55,7 +55,7 @@ func TestPinForAWasmAppOnSGX(t *testing.T) {
 	if p.TEE != rc.TeeTypeSGX || p.MRENCLAVE[0] != 0x44 || p.CodeHash[0] != 0xcd || p.valid() != nil {
 		t.Errorf("pin = %+v", p)
 	}
-	if pol := p.policy(&rc.QuoteVerificationConfig{}); !bytes.Equal(pol.MRENCLAVE, p.MRENCLAVE) || pol.MRTD != nil {
+	if pol := p.policy(rc.QuoteVerification{Base: rc.PrivasysServers(nil)}); !bytes.Equal(pol.MRENCLAVE, p.MRENCLAVE) || pol.MRTD != nil {
 		t.Errorf("policy = %+v", pol)
 	}
 }
