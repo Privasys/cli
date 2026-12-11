@@ -40,12 +40,16 @@ type Result struct {
 	// AppChecked is true when the evidence was also checked against the app's
 	// running deployment (Params.Pin): the recorded measurement, the app id and
 	// the version's code hash. False means only what the quote itself proves.
-	AppChecked   bool     `json:"app_checked"`
-	PubKeySHA256 string   `json:"pubkey_sha256"`
-	CustomOIDs   []OID    `json:"custom_oids,omitempty"`
-	QuoteStatus  string   `json:"quote_status,omitempty"`
-	TcbDate      string   `json:"tcb_date,omitempty"`
-	AdvisoryIDs  []string `json:"advisory_ids,omitempty"`
+	AppChecked   bool   `json:"app_checked"`
+	PubKeySHA256 string `json:"pubkey_sha256"`
+	CustomOIDs   []OID  `json:"custom_oids,omitempty"`
+	// KeyExportable is OID 6.2 read strictly: "exportable", "not exportable"
+	// or "unknown" (absent, repeated, or not one of the two DER booleans).
+	// Set only when the certificate names a workload key (6.1) or has 6.2.
+	KeyExportable string   `json:"key_exportable,omitempty"`
+	QuoteStatus   string   `json:"quote_status,omitempty"`
+	TcbDate       string   `json:"tcb_date,omitempty"`
+	AdvisoryIDs   []string `json:"advisory_ids,omitempty"`
 	// Platform identity the attestation server read from the verified evidence
 	// (PCK Platform Instance ID, else PPID; SEV-SNP CHIP_ID), the value an
 	// --allowed-platform entry is matched against.
@@ -248,6 +252,7 @@ func fill(res *Result, info rc.CertInfo) {
 	for _, o := range info.CustomOids {
 		res.CustomOIDs = append(res.CustomOIDs, OID{OID: o.OID, Label: o.Label, ValueHex: hex.EncodeToString(o.Value)})
 	}
+	res.KeyExportable = keyExportable(info.CustomOids)
 	if info.QuoteVerification != nil {
 		res.QuoteStatus = string(info.QuoteVerification.Status)
 		res.TcbDate = info.QuoteVerification.TcbDate
@@ -268,4 +273,15 @@ func fill(res *Result, info rc.CertInfo) {
 			CCEnvironment:        info.GPUAttestation.CCEnvironment,
 		}
 	}
+}
+
+// keyExportable reads OID 6.2 with the SDK's strict reader. Unknown is never
+// "not exportable". Empty when the certificate names no workload key.
+func keyExportable(exts []rc.OidExtension) string {
+	for _, e := range exts {
+		if e.OID == rc.OidWorkloadKeySource || e.OID == rc.OidWorkloadKeyExportable {
+			return rc.WorkloadKeyExportable(exts).String()
+		}
+	}
+	return ""
 }

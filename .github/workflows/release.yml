@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: Privasys/ra-tls-clients
-          ref: v0.16.2
+          ref: v0.22.0
           path: ra-tls-clients
 
       - name: Checkout enclave-vaults-client (sibling for the go.mod replace)
@@ -79,9 +79,9 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: Privasys/ra-tls-clients
-          # v0.16.2: the attestation server's answer is read up to 1 MiB, and at
-          # most 256 bytes of it are quoted in an error.
-          ref: v0.16.2
+          # v0.22.0: the strict reader for 6.2 (Workload Key Exportable). Its Go
+          # code differs from v0.16.2 only in the OID registry and that reader.
+          ref: v0.22.0
           path: ra-tls-clients
 
       - name: Checkout enclave-vaults-client (sibling for the go.mod replace)

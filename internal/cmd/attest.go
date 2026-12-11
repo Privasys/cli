@@ -176,6 +176,9 @@ func directTable(r *ratls.Result) output.Table {
 		rows = append(rows, []string{"quote status", r.QuoteStatus})
 	}
 	rows = append(rows, measurementRows(r.Measurement)...)
+	if r.KeyExportable != "" {
+		rows = append(rows, []string{"key exportable", r.KeyExportable})
+	}
 	if r.PlatformID != "" {
 		platform := r.PlatformID
 		if r.PlatformInstanceID != "" && r.PPID != "" {
