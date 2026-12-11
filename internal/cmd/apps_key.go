@@ -20,7 +20,9 @@ import (
 	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/output"
+	"github.com/Privasys/cli/internal/ratls"
 	"github.com/Privasys/cli/internal/secrets"
+	"github.com/Privasys/cli/internal/vaultrelease"
 )
 
 // backupRepositoryInfo must match the runtime's backup.RepositoryInfo: it turns
@@ -154,6 +156,7 @@ account. The command shows the domains and what that does, and asks;
 
 func newAppsKeyCreateCmd() *cobra.Command {
 	var out, fromFile, versionID, enclave string
+	var yes bool
 	cmd := &cobra.Command{
 		Use:   "create <app> --version <version-id> (--out <file> | --from-file <file>)",
 		Short: "Create your app's storage key from material you hold",
@@ -165,7 +168,12 @@ anything is sent, so the vaults never hold a key you do not) or bring your own
 The key authorises --version on --enclave (default: the app's enclave); later
 versions follow with 'apps versions stage' + 'promote'. Keep the file safe and
 offline: it is the only way to recover the app's data and backups if the vaults
-are lost.`,
+are lost.
+
+If the vaults holding the key are lost, the same command with --from-file
+re-creates it from your copy on the active vaults, as the key's next
+generation. You are shown both groups and asked first (--yes answers), and
+the new vaults must run a published Privasys vault release.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if (out == "") == (fromFile == "") {
@@ -206,6 +214,7 @@ are lost.`,
 				return err
 			}
 			attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
+			var rehome *api.RehomedFrom
 			res, err := secrets.CreateAppKeyInVault(ctx, secrets.VaultCreateParams{
 				Sub: sub, Secret: material, Exportable: true, AttToken: attTok,
 				MintGrant: func(ctx context.Context, cnf string) (string, secrets.VaultAddressing, error) {
@@ -213,29 +222,58 @@ are lost.`,
 					if err != nil {
 						return "", secrets.VaultAddressing{}, err
 					}
-					return r.Grant, secrets.VaultAddressing{
-						Handle:    r.Handle,
-						Endpoints: r.Constellation.Endpoints,
-						MRENCLAVE: r.Constellation.MRENCLAVE,
-						AttServer: r.Constellation.AttestationServer,
-						Threshold: r.Constellation.Threshold,
-					}, nil
+					if r.RehomedFrom != nil {
+						// Asked and checked before any material is sent.
+						if err := approveRehome(cmd, env, r, out, yes); err != nil {
+							return "", secrets.VaultAddressing{}, err
+						}
+						rehome = r.RehomedFrom
+					}
+					return r.Grant, appKeyAddressing(r), nil
 				},
 			})
+			if pending, ok := api.RehomePending(err); ok {
+				// An earlier run put the key on the new vaults but did not
+				// record it: only the record is left to make.
+				discardUnsentKey(cmd, out)
+				rec, rerr := client.ConfirmRehome(ctx, appID, pending, versionID, enclave)
+				if rerr != nil {
+					return fmt.Errorf("record the re-homed key %s: %w", pending, rerr)
+				}
+				if !env.Quiet {
+					output.Success(cmd.ErrOrStderr(), "Recorded the re-homed key %s, put on the active vaults by an earlier run", pending)
+				}
+				return output.Emit(env.Format, rec, func() output.Table { return kvTable(rec, []string{"handle", "constellation_id"}) })
+			}
+			if errors.Is(err, errRehomeRefused) {
+				discardUnsentKey(cmd, out)
+			}
 			if err != nil {
 				return err
 			}
+			if rehome != nil {
+				if _, err := client.ConfirmRehome(ctx, appID, res.Handle, versionID, enclave); err != nil {
+					return fmt.Errorf("the key is on the active vaults as %s, but recording it failed: %w. Run the same command again to record it", res.Handle, err)
+				}
+			}
 			fp := keyFingerprint(material)
 			if !env.Quiet {
+				if rehome != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Re-homed from %s (%s).\n", output.Cell(rehome.Handle), groupLabel(rehome.GroupName, rehome.Group))
+				}
 				output.Success(cmd.ErrOrStderr(), "Created %s (%d/%d vaults, threshold %d, %s)",
 					res.Handle, res.Created, res.Total, res.Threshold, fp)
 				if out != "" {
 					fmt.Fprintf(cmd.ErrOrStderr(), "Your key is in %s. Keep it safe and offline: it is the only way to recover this app's data and backups if the vaults are lost.\n", out)
 				}
 			}
-			return output.Emit(env.Format, map[string]interface{}{
+			result := map[string]interface{}{
 				"handle": res.Handle, "fingerprint": fp, "vaults": res.Created, "threshold": res.Threshold,
-			}, func() output.Table {
+			}
+			if rehome != nil {
+				result["rehomed_from"] = rehome
+			}
+			return output.Emit(env.Format, result, func() output.Table {
 				return output.Table{Headers: []string{"FIELD", "VALUE"}, Rows: [][]string{
 					{"handle", res.Handle},
 					{"fingerprint", fp},
@@ -249,7 +287,84 @@ are lost.`,
 	f.StringVar(&fromFile, "from-file", "", "bring your own key: a file holding the raw 32 bytes")
 	f.StringVar(&versionID, "version", "", "the version the key authorises (its first deploy)")
 	f.StringVar(&enclave, "enclave", "", "the enclave the first deploy runs on (default: the app's enclave)")
+	f.BoolVar(&yes, "yes", false, "answer yes when the key is re-homed from lost vaults")
 	return cmd
+}
+
+// appKeyAddressing is where an app key's material goes. For a re-home the
+// quotes go to Privasys's attestation server, never one the answer names.
+func appKeyAddressing(r *api.AppKeyGrant) secrets.VaultAddressing {
+	att := r.Constellation.AttestationServer
+	if r.RehomedFrom != nil {
+		att = ratls.PrivasysAttServer
+	}
+	return secrets.VaultAddressing{
+		Handle:    r.Handle,
+		Endpoints: r.Constellation.Endpoints,
+		MRENCLAVE: r.Constellation.MRENCLAVE,
+		AttServer: att,
+		Threshold: r.Constellation.Threshold,
+	}
+}
+
+// publishedVaultRelease checks a build against the published vault releases.
+var publishedVaultRelease = vaultrelease.Published
+
+// errRehomeRefused: a re-home was not done, and nothing was sent.
+var errRehomeRefused = errors.New("the key was not re-homed")
+
+// approveRehome checks and asks before a key is re-created on the active
+// vaults because its own are lost: it takes the owner's copy (never a new
+// key), the new vaults must run a published Privasys vault release, and the
+// owner is shown both groups and asked.
+func approveRehome(cmd *cobra.Command, env *Env, r *api.AppKeyGrant, out string, yes bool) error {
+	from := r.RehomedFrom
+	w := cmd.ErrOrStderr()
+	if out != "" {
+		return fmt.Errorf("%w: the key's vaults are lost, so it is re-created from your copy: run this with --from-file <your key>, not --out", errRehomeRefused)
+	}
+	tag, err := publishedVaultRelease(cmd.Context(), r.Constellation.MRENCLAVE)
+	if err != nil {
+		return fmt.Errorf("%w: %v; nothing was sent", errRehomeRefused, err)
+	}
+	fmt.Fprintf(w, "The vaults holding this app's key are lost: %s, key %s.\n", groupLabel(from.GroupName, from.Group), output.Cell(from.Handle))
+	fmt.Fprintf(w, "Your copy will be put on %s: %d vaults, threshold %d, running %s, as %s.\n",
+		groupLabel(r.Constellation.Name, r.Constellation.ID), len(r.Constellation.Endpoints), r.Constellation.Threshold, tag, output.Cell(r.Handle))
+	fmt.Fprintln(w, "Each vault is checked against that release with Privasys's attestation server before anything is sent.")
+	if yes {
+		return nil
+	}
+	ok, err := confirm(cmd, env, "Re-home the key there?")
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: aborted, nothing was sent", errRehomeRefused)
+	}
+	return nil
+}
+
+// groupLabel names a vault group for a person: its name, quoted, and its id.
+func groupLabel(name, id string) string {
+	n := safeAccountName(name)
+	switch {
+	case n != "" && id != "":
+		return fmt.Sprintf("vault group %q (%s)", n, output.Cell(id))
+	case n != "":
+		return fmt.Sprintf("vault group %q", n)
+	}
+	return "vault group " + output.Cell(id)
+}
+
+// discardUnsentKey removes a key file this run generated (--out) and never
+// sent anywhere, so no unused key is left looking like the app's.
+func discardUnsentKey(cmd *cobra.Command, out string) {
+	if out == "" {
+		return
+	}
+	if err := os.Remove(out); err == nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Removed %s: that new key was never sent.\n", out)
+	}
 }
 
 // appKeyMaterial generates a new key and writes the owner's copy first, or

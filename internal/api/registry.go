@@ -17,6 +17,8 @@ type RegistrySecretResponse struct {
 	Handle        string `json:"handle"`
 	Grant         string `json:"grant"`
 	Constellation struct {
+		ID                string   `json:"id"`
+		Name              string   `json:"name"`
 		Endpoints         []string `json:"endpoints"`
 		MRENCLAVE         string   `json:"mrenclave"`
 		AttestationServer string   `json:"attestation_server"`
