@@ -224,7 +224,7 @@ the new vaults must run a published Privasys vault release.`,
 					}
 					if r.RehomedFrom != nil {
 						// Asked and checked before any material is sent.
-						if err := approveRehome(cmd, env, r, out, yes); err != nil {
+						if err := approveRehome(cmd, env, r, out, keyFingerprint(material), yes); err != nil {
 							return "", secrets.VaultAddressing{}, err
 						}
 						rehome = r.RehomedFrom
@@ -317,7 +317,7 @@ var errRehomeRefused = errors.New("the key was not re-homed")
 // vaults because its own are lost: it takes the owner's copy (never a new
 // key), the new vaults must run a published Privasys vault release, and the
 // owner is shown both groups and asked.
-func approveRehome(cmd *cobra.Command, env *Env, r *api.AppKeyGrant, out string, yes bool) error {
+func approveRehome(cmd *cobra.Command, env *Env, r *api.AppKeyGrant, out, fingerprint string, yes bool) error {
 	from := r.RehomedFrom
 	w := cmd.ErrOrStderr()
 	if out != "" {
@@ -331,6 +331,9 @@ func approveRehome(cmd *cobra.Command, env *Env, r *api.AppKeyGrant, out string,
 	fmt.Fprintf(w, "Your copy will be put on %s: %d vaults, threshold %d, running %s, as %s.\n",
 		groupLabel(r.Constellation.Name, r.Constellation.ID), len(r.Constellation.Endpoints), r.Constellation.Threshold, tag, output.Cell(r.Handle))
 	fmt.Fprintln(w, "Each vault is checked against that release with Privasys's attestation server before anything is sent.")
+	// A wrong copy would make a key that opens nothing, and move the app's
+	// record to it: the owner compares the fingerprint first.
+	fmt.Fprintf(w, "Your key file's fingerprint is %s: check it is the one you recorded when the key was created.\n", fingerprint)
 	if yes {
 		return nil
 	}

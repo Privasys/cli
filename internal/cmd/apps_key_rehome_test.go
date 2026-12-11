@@ -111,7 +111,7 @@ func TestRehomeIsCheckedAndAskedFirst(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "refusing to prompt") {
 		t.Fatalf("no answer: %v", err)
 	}
-	for _, want := range []string{`"prod-v0.44.0" (c-old)`, "apps/k/storage-kek/v3", `"prod-v0.48.0" (c-new)`, "vault-v0.57.0", "apps/k/storage-kek/v4", "2 vaults, threshold 2"} {
+	for _, want := range []string{keyFingerprint(make([]byte, 32)), `"prod-v0.44.0" (c-old)`, "apps/k/storage-kek/v3", `"prod-v0.48.0" (c-new)`, "vault-v0.57.0", "apps/k/storage-kek/v4", "2 vaults, threshold 2"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("the owner was not shown %q: %s", want, stderr)
 		}
