@@ -45,8 +45,21 @@ against the source before you release the key to it.
 
 ## Exporting your key (your data, your key)
 
-You can export your data key at any time (portability, escrow, no lock-in). This
-is a deliberate, **dangerous** operation:
+An app's key is **not exportable by default**: only the app's own enclave reads
+it. The owner chooses an exportable key when the app is created
+(`apps_create` with `exportable: true`, `privasys apps create --exportable`),
+byok included, and the choice is locked with the key for its whole life. Then the
+owner and the members the owner chooses can export it, each with a wallet
+approval. This choice belongs to the human: ask, never set it on your own.
+
+A key that is not exportable cannot be recovered by anyone if its vaults are
+lost, so an owner who needs recovery chooses exportable, or byok and keeps their
+own copy. `attest` shows the choice as `key_exportable` (OID 6.2), and
+`apps_export_key` says plainly when a key is not exportable or the caller is not
+one of its exporters, before anything is asked.
+
+Exporting an exportable key (portability, escrow, no lock-in) is a deliberate,
+**dangerous** operation:
 
 - It writes the raw key to a **local file you name**, on the user's own machine.
 - The key material must **never** be shown in a chat, returned by a tool, logged,

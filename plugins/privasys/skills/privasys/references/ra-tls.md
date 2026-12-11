@@ -46,7 +46,10 @@ Under the arc `1.3.6.1.4.1.65230`, the certificate also carries the platform and
 per-workload bindings: the config merkle root, the combined-workloads hash, the
 per-workload **code hash** (the hash of the exact WASM or the container image
 digest), the image reference, and more. These let a verifier confirm not just
-"genuine hardware" but "the specific code I audited".
+"genuine hardware" but "the specific code I audited". For an app with encrypted
+storage, `1.3.6.1.4.1.65230.6.2` (Workload Key Exportable) says whether any person
+can export its key: a DER boolean, and anything else, or its absence, means
+unknown, never "not exportable".
 
 ## Why it matters
 

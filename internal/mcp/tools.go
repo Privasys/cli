@@ -1340,7 +1340,8 @@ func (s *Server) registerTools() {
 			Name: "attest",
 			Description: "Verify an app's enclave client-side: connect over RA-TLS, challenge it with a fresh nonce, and verify the quote against the attestation server; then check that the enclave is this app (recorded measurement, app id, running version's code hash), as apps_call does. " +
 				"'measurement' is what the enclave booted: 'mr' is the whole of it as one value, to pass back as mr. 'app_checked' is false with host, where nothing says which app answers. " +
-				"'policy.status' says whether the app enforces the policy its owner last approved (see apps_policy_show); a STALE or NOT ENFORCING status means the running app is behind its owner's approval and should be redeployed.",
+				"'policy.status' says whether the app enforces the policy its owner last approved (see apps_policy_show); a STALE or NOT ENFORCING status means the running app is behind its owner's approval and should be redeployed. " +
+				"'key_exportable' (OID 6.2, when the app has a workload key) is exportable, not exportable or unknown; report unknown as unknown, never as not exportable.",
 			Schema: obj(map[string]interface{}{
 				"app_id":       strProp("the app id (used to resolve the enclave hostname)"),
 				"host":         strProp("enclave gateway FQDN (optional; bypasses control-plane lookup, so which app answers is not checked)"),
