@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -341,16 +342,29 @@ func newAuthListCmd() *cobra.Command {
 func newAuthLogoutCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "logout",
-		Short: "Remove stored credentials for the current issuer",
+		Short: "End this sign-in at the identity provider and remove it from this machine",
+		Long: "Ends this platform's sign-in at the identity provider, so its refresh token is refused from then on, " +
+			"then removes the stored credentials for the current issuer. Access tokens already issued stay valid until they expire (minutes). " +
+			"The local credentials are removed even when the identity provider cannot be reached; the command then says so and exits non-zero.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
 			if err != nil {
 				return err
 			}
+			sid, rerr := auth.RevokeSession(cmd.Context(), env.Cfg.Issuer)
 			if err := auth.Delete(env.Cfg.Issuer); err != nil {
 				return err
 			}
-			return emitDone(cmd, env, map[string]interface{}{"status": "logged_out"}, "Logged out")
+			switch {
+			case rerr == nil:
+				return emitDone(cmd, env, map[string]interface{}{"status": "logged_out", "session_ended": true, "session": sid},
+					"Logged out: the session is ended at %s and removed from this machine", env.Cfg.Issuer)
+			case errors.Is(rerr, auth.ErrNoSession):
+				return emitDone(cmd, env, map[string]interface{}{"status": "logged_out", "session_ended": false, "reason": rerr.Error()},
+					"Logged out on this machine (%s)", rerr.Error())
+			default:
+				return fmt.Errorf("logged out on this machine, but %s did not end the session, so its refresh token may still work until it expires: %w", env.Cfg.Issuer, rerr)
+			}
 		},
 	}
 }
