@@ -2224,7 +2224,7 @@ only to the registry you approve: you are asked, or name it with --image-host.`,
 }
 
 func newAppsCallCmd() *cobra.Command {
-	var data, host, token, path, method, attServer string
+	var data, host, token, path, method, attServer, appAuth string
 	var headers []string
 	var noChallenge, doAttest bool
 	cmd := &cobra.Command{
@@ -2243,6 +2243,11 @@ sent.
   --data    JSON request body, or @file
   --host    enclave gateway FQDN (default: resolved from the app)
   --token   token to present to the app (default: your access token)
+  --auth    the caller's own credential for an app that asks for one:
+            "app" presents a token issued for this app itself (audience
+            app:<app id>), "api-key" presents the key in
+            PRIVASYS_APP_API_KEY. Neither is the platform token, and the
+            platform token is then not sent at all.
   --path    container endpoint path (default: /<function>)
   --method  container HTTP method (default POST). A call to the app's
             configure endpoint without --data is refused unless --method is
@@ -2311,6 +2316,14 @@ sent.
 			}
 
 			appTok := token
+			if appAuth != "" {
+				if token != "" {
+					return errors.New("--auth and --token name two credentials; give one")
+				}
+				if appTok, err = auth.AppCredential(ctx, env.Cfg.Issuer, appID, appAuth); err != nil {
+					return err
+				}
+			}
 			if appTok == "" {
 				appTok, err = auth.AccessToken(ctx, env.Cfg.Issuer)
 				if err != nil {
@@ -2357,6 +2370,7 @@ sent.
 	cmd.Flags().StringVar(&data, "data", "", "JSON request body, or @file to read from a file")
 	cmd.Flags().StringVar(&host, "host", "", "enclave gateway FQDN (default: resolved from the app)")
 	cmd.Flags().StringVar(&token, "token", "", "token to present to the app (default: your access token)")
+	cmd.Flags().StringVar(&appAuth, "auth", "", "present the caller's own credential instead of your access token: app (a token for this app) or api-key (from PRIVASYS_APP_API_KEY)")
 	cmd.Flags().StringVar(&path, "path", "", "container endpoint path (default: /<function>)")
 	cmd.Flags().StringVar(&method, "method", "", "container HTTP method: GET, HEAD, POST, PUT, PATCH or DELETE (default POST)")
 	cmd.Flags().StringArrayVar(&headers, "header", nil, "extra request header \"Name: value\" for a container call (repeatable)")

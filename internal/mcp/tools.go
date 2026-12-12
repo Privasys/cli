@@ -1069,7 +1069,12 @@ func (s *Server) registerTools() {
 				"headers": map[string]interface{}{
 					"type":                 "object",
 					"additionalProperties": map[string]interface{}{"type": "string"},
-					"description":          "extra request headers for a CONTAINER app's own protocol, e.g. {\"X-Privasys-Reproducibility\":\"strict\"}; ignored for wasm apps. Authorization is always the signed-in user's token and cannot be overridden",
+					"description":          "extra request headers for a CONTAINER app's own protocol, e.g. {\"X-Privasys-Reproducibility\":\"strict\"}; ignored for wasm apps. Authorization cannot be set here: it is the signed-in user's token, or the credential `auth` names",
+				},
+				"auth": map[string]interface{}{
+					"type":        "string",
+					"enum":        []string{"app", "api-key"},
+					"description": "for an app that checks the caller's own credential: \"app\" presents a token issued for this app itself (audience app:<app id>), \"api-key\" the key in the MCP server's PRIVASYS_APP_API_KEY. The platform token is then not sent. Omit it to keep the default",
 				},
 			}, "app_id", "function"),
 			Handler: func(ctx context.Context, d Deps, args map[string]interface{}) (interface{}, error) {
@@ -1135,10 +1140,16 @@ func (s *Server) registerTools() {
 						}
 					}
 				}
+				appTok := d.Token
+				if mode, _ := args["auth"].(string); mode != "" {
+					if appTok, err = auth.AppCredential(ctx, d.Issuer, id, mode); err != nil {
+						return nil, err
+					}
+				}
 				var buf bytes.Buffer
 				status, err := ratls.Call(ctx, ratls.CallParams{
 					Host: host, ServerName: host, AppName: name, AppType: aType,
-					Function: fn, Path: path, Method: method, Body: body, AppToken: d.Token, Headers: headers,
+					Function: fn, Path: path, Method: method, Body: body, AppToken: appTok, Headers: headers,
 					Challenge: ratls.NewNonce(), AttServerURL: attURL, AttServerTok: attTok, Pin: pin,
 				}, &buf)
 				if err != nil {
