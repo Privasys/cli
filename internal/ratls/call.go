@@ -127,6 +127,43 @@ func IsConfigureEndpoint(app map[string]interface{}, path string) bool {
 	return ep != "" && samePath(path, ep)
 }
 
+// PlatformTokenGated reports whether a direct call to a CONTAINER app's path
+// is one the runtime itself verifies with the caller's platform token: the
+// app's configure endpoint, or a tool route the manifest declares
+// authenticated, owner or role(...), or prices with the caller paying. Only
+// such a call carries the platform token by default; the runtime reads it and
+// withholds it from the app. Any other call carries none, unless the caller
+// names a credential (--auth, --token).
+func PlatformTokenGated(app map[string]interface{}, path string) bool {
+	if IsConfigureEndpoint(app, path) {
+		return true
+	}
+	mcp, _ := app["container_mcp"].(map[string]interface{})
+	tools, _ := mcp["tools"].([]interface{})
+	for _, t := range tools {
+		tm, _ := t.(map[string]interface{})
+		ep, _ := tm["endpoint"].(string)
+		if ep == "" || !samePath(path, ep) {
+			continue
+		}
+		xp, _ := tm["x-privasys"].(map[string]interface{})
+		if xp == nil {
+			xp, _ = tm["x_privasys"].(map[string]interface{})
+		}
+		policy, _ := xp["auth"].(string)
+		policy = strings.ToLower(strings.TrimSpace(policy))
+		if policy == "authenticated" || policy == "owner" || strings.HasPrefix(policy, "role") {
+			return true
+		}
+		if price, ok := xp["price"].(map[string]interface{}); ok {
+			if payer, _ := price["payer"].(string); payer == "" || strings.EqualFold(payer, "caller") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // CallMethod is the HTTP method of a container call. With no method given it
 // is POST, as it always was, except to the app's configure endpoint with no
 // body: that POSTs an empty configuration, which an app may take as "reset my

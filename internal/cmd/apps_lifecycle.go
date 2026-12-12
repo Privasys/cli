@@ -2233,8 +2233,11 @@ func newAppsCallCmd() *cobra.Command {
 		Short:       "Call an app function directly over RA-TLS (verifies the enclave first)",
 		Long: `Calls an app function by connecting to its enclave over RA-TLS, verifying the
 attestation, and sending the request directly — the control plane is never in
-the data path. Your token is presented to the app for its own auth. The
-response streams to stdout, so chunked and SSE endpoints work.
+the data path. Your platform token is sent only where the enclave's runtime
+verifies it itself (the configure endpoint, a route the app declares
+authenticated, owner or role(...), or a priced route) and never reaches the
+app's code; any other call carries no credential unless you name one with
+--auth or --token. The response streams to stdout, so chunked and SSE endpoints work.
 
 The enclave's quote is always verified with the attestation server (genuine TEE
 and TCB) together with the fresh-nonce report-data binding, before anything is
@@ -2242,7 +2245,8 @@ sent.
 
   --data    JSON request body, or @file
   --host    enclave gateway FQDN (default: resolved from the app)
-  --token   token to present to the app (default: your access token)
+  --token   token to present to the app (default: none, or your access token
+            where the runtime verifies it, see above)
   --auth    the caller's own credential for an app that asks for one:
             "app" presents a token issued for this app itself (audience
             app:<app id>), "api-key" presents the key in
@@ -2324,7 +2328,14 @@ sent.
 					return err
 				}
 			}
-			if appTok == "" {
+			// With no credential named, the platform token goes only to a route
+			// the runtime verifies it on (configure, a guarded or priced
+			// route); an app's own paths get none.
+			callPath := path
+			if callPath == "" {
+				callPath = "/" + args[1]
+			}
+			if appTok == "" && aType == "container" && ratls.PlatformTokenGated(app, callPath) {
 				appTok, err = auth.AccessToken(ctx, env.Cfg.Issuer)
 				if err != nil {
 					return err
@@ -2369,8 +2380,8 @@ sent.
 	}
 	cmd.Flags().StringVar(&data, "data", "", "JSON request body, or @file to read from a file")
 	cmd.Flags().StringVar(&host, "host", "", "enclave gateway FQDN (default: resolved from the app)")
-	cmd.Flags().StringVar(&token, "token", "", "token to present to the app (default: your access token)")
-	cmd.Flags().StringVar(&appAuth, "auth", "", "present the caller's own credential instead of your access token: app (a token for this app) or api-key (from PRIVASYS_APP_API_KEY)")
+	cmd.Flags().StringVar(&token, "token", "", "token to present to the app (default: none, or your access token where the runtime verifies it)")
+	cmd.Flags().StringVar(&appAuth, "auth", "", "present the caller's own credential: app (a token for this app) or api-key (from PRIVASYS_APP_API_KEY)")
 	cmd.Flags().StringVar(&path, "path", "", "container endpoint path (default: /<function>)")
 	cmd.Flags().StringVar(&method, "method", "", "container HTTP method: GET, HEAD, POST, PUT, PATCH or DELETE (default POST)")
 	cmd.Flags().StringArrayVar(&headers, "header", nil, "extra request header \"Name: value\" for a container call (repeatable)")

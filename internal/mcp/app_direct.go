@@ -24,6 +24,16 @@ import (
 // Note that mgmt therefore no longer observes a wasm configure, and wasm has no
 // probe, so a caller configuring a wasm app should also report
 // `POST /apps/{id}/config-complete` or the portal keeps showing Frozen.
+// directToken is the platform token where the runtime verifies it (a wasm
+// app's runtime consumes app_auth; a container's configure endpoint and
+// guarded or priced routes), else none.
+func directToken(app map[string]interface{}, aType, path, platform string) string {
+	if aType != "container" || ratls.PlatformTokenGated(app, path) {
+		return platform
+	}
+	return ""
+}
+
 func callAppDirect(ctx context.Context, d Deps, appID, fn string, body interface{}) (map[string]interface{}, error) {
 	app, err := d.Client.GetApp(ctx, appID)
 	if err != nil {
@@ -52,7 +62,7 @@ func callAppDirect(ctx context.Context, d Deps, appID, fn string, body interface
 	var buf bytes.Buffer
 	status, err := ratls.Call(ctx, ratls.CallParams{
 		Host: host, ServerName: host, AppName: name, AppType: aType,
-		Function: fn, Path: path, Body: raw, AppToken: d.Token,
+		Function: fn, Path: path, Body: raw, AppToken: directToken(app, aType, path, d.Token),
 		Challenge: ratls.NewNonce(),
 		// The quote is always verified with the attestation server before
 		// the owner's token is sent.

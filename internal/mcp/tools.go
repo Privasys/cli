@@ -1069,7 +1069,7 @@ func (s *Server) registerTools() {
 				"headers": map[string]interface{}{
 					"type":                 "object",
 					"additionalProperties": map[string]interface{}{"type": "string"},
-					"description":          "extra request headers for a CONTAINER app's own protocol, e.g. {\"X-Privasys-Reproducibility\":\"strict\"}; ignored for wasm apps. Authorization cannot be set here: it is the signed-in user's token, or the credential `auth` names",
+					"description":          "extra request headers for a CONTAINER app's own protocol, e.g. {\"X-Privasys-Reproducibility\":\"strict\"}; ignored for wasm apps. Authorization cannot be set here: the signed-in user's token goes only to a route the enclave's runtime verifies (configure, authenticated, owner or role routes, priced routes), any other route gets none unless `auth` names a credential",
 				},
 				"auth": map[string]interface{}{
 					"type":        "string",
@@ -1140,7 +1140,12 @@ func (s *Server) registerTools() {
 						}
 					}
 				}
-				appTok := d.Token
+				// The platform token goes only to a route the runtime verifies
+				// it on; an app's own paths get none unless `auth` names one.
+				appTok := ""
+				if aType == "container" && ratls.PlatformTokenGated(app, path) {
+					appTok = d.Token
+				}
 				if mode, _ := args["auth"].(string); mode != "" {
 					if appTok, err = auth.AppCredential(ctx, d.Issuer, id, mode); err != nil {
 						return nil, err
