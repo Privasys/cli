@@ -150,13 +150,20 @@ func connectProxy(t *testing.T, r routes) *url.URL {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		w.WriteHeader(http.StatusOK)
-		conn, _, err := w.(http.Hijacker).Hijack()
+		// Hijack first, then answer on the raw connection and flush, so the
+		// 200 is on the wire before any tunnelled byte.
+		conn, rw, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			up.Close()
 			return
 		}
-		go func() { io.Copy(up, conn); up.Close() }()
+		if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil || rw.Flush() != nil {
+			conn.Close()
+			up.Close()
+			return
+		}
+		// Bytes the server already read past the request go up first.
+		go func() { io.Copy(up, rw.Reader); up.Close() }()
 		go func() { io.Copy(conn, up); conn.Close() }()
 	}))
 	t.Cleanup(p.Close)
