@@ -42,7 +42,7 @@ func ReadMemberPolicies(ctx context.Context, d *api.VaultDirectory, ownerTok, at
 		return nil, err
 	}
 	return memberPolicies(d.Endpoints, func(ep string) (json.RawMessage, uint32, vault.KeyType, error) {
-		c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
+		c, derr := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
 		if derr != nil {
 			return nil, 0, "", derr
 		}
@@ -222,7 +222,7 @@ func ApplyDirect(ctx context.Context, d *api.VaultDirectory, attTok, handle stri
 			out[ep] = err
 			continue
 		}
-		c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify,
+		c, derr := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify,
 			AuthToken: staticToken(a.Bearer), BindingMembers: a.BindingMembers})
 		if derr != nil {
 			out[ep] = derr

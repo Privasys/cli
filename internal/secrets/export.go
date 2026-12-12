@@ -39,7 +39,7 @@ func Export(ctx context.Context, p ExportParams) ([]byte, *ExportResult, error) 
 		// Read the key's current policy_version (a read; the owner bearer
 		// suffices) so the step-up token binds the right version.
 		reg := vault.VaultRegistration{ID: p.Endpoints[0], Endpoint: p.Endpoints[0], Status: "static"}
-		c, err := vault.Dial(ctx, reg, vault.DialOptions{
+		c, err := dialVault(ctx, reg, vault.DialOptions{
 			VaultPolicy: verify,
 			AuthToken:   vault.StaticToken(p.Bearer),
 		})
@@ -91,7 +91,7 @@ func Export(ctx context.Context, p ExportParams) ([]byte, *ExportResult, error) 
 	// Export shares as the owner and reconstruct. App volume DEKs are stored as
 	// generation-prefixed shares (the manager's KEK-rotation layout); user
 	// secrets are raw shares.
-	con := vault.NewStaticConstellation(p.Endpoints, vault.DialOptions{
+	con := newStaticConstellation(p.Endpoints, vault.DialOptions{
 		VaultPolicy:    verify,
 		AuthToken:      vault.StaticToken(authTok),
 		BindingMembers: bindingMembers,

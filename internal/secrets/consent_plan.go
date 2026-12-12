@@ -113,7 +113,7 @@ func ReadConsentPlan(ctx context.Context, t KeyTarget, op vault.Operation) (Cons
 		return ConsentPlan{}, nil, err
 	}
 	for _, ep := range t.Endpoints {
-		c, err := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(t.Bearer)})
+		c, err := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(t.Bearer)})
 		if err != nil {
 			continue
 		}

@@ -61,7 +61,7 @@ func CreateAppKeyInVault(ctx context.Context, p VaultCreateParams) (*Result, err
 	var firstErr error
 	for i, ep := range addr.Endpoints {
 		payload := append(append([]byte{}, generation...), vault.ShareToBytes(shares[i])...)
-		c, err := vault.Dial(ctx, vaultReg(ep), opts)
+		c, err := dialVault(ctx, vaultReg(ep), opts)
 		if err == nil {
 			_, err = c.CreateKey(ctx, addr.Handle, payload, grant)
 			c.Close()

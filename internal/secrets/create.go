@@ -71,7 +71,7 @@ func createWholeKeyOnVault(ctx context.Context, p VaultCreateParams, material []
 	if err := withOwnerToken(ctx, p, addr, &opts); err != nil {
 		return nil, err
 	}
-	c, err := vault.Dial(ctx, vaultReg(ep), opts)
+	c, err := dialVault(ctx, vaultReg(ep), opts)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", ep, err)
 	}
@@ -125,7 +125,7 @@ func WrapInVault(ctx context.Context, p VaultOpParams, plaintext, aad, iv []byte
 	opts := vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify}
 	var lastErr error
 	for _, ep := range p.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), opts)
+		c, derr := dialVault(ctx, vaultReg(ep), opts)
 		if derr != nil {
 			lastErr = derr
 			continue
@@ -234,7 +234,7 @@ func DestroyKeyInVault(ctx context.Context, p VaultOpParams) (deletedOn []string
 	members := make([]memberDelete, len(p.Endpoints))
 	for i, ep := range p.Endpoints {
 		members[i].Endpoint = ep
-		c, derr := vault.Dial(ctx, vaultReg(ep), opts)
+		c, derr := dialVault(ctx, vaultReg(ep), opts)
 		if derr != nil {
 			members[i].DelErr = derr
 			continue
@@ -248,7 +248,7 @@ func DestroyKeyInVault(ctx context.Context, p VaultOpParams) (deletedOn []string
 	// not hold, which says nothing about the members that do).
 	readOpts := vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify}
 	for i, ep := range p.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), readOpts)
+		c, derr := dialVault(ctx, vaultReg(ep), readOpts)
 		if derr != nil {
 			members[i].ReadErr = derr
 			continue
@@ -334,7 +334,7 @@ func ReadAuditInVault(ctx context.Context, p VaultOpParams, limit int) ([]AuditR
 	opts := vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify}
 	var lastErr error
 	for _, ep := range p.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), opts)
+		c, derr := dialVault(ctx, vaultReg(ep), opts)
 		if derr != nil {
 			lastErr = derr
 			continue
@@ -369,7 +369,7 @@ func UnwrapInVault(ctx context.Context, p VaultOpParams, ciphertext, iv, aad []b
 	opts := vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify}
 	var lastErr error
 	for _, ep := range p.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), opts)
+		c, derr := dialVault(ctx, vaultReg(ep), opts)
 		if derr != nil {
 			lastErr = derr
 			continue
@@ -399,7 +399,7 @@ func SignInVault(ctx context.Context, p VaultOpParams, message []byte) (*SignRes
 	opts := vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify}
 	var lastErr error
 	for _, ep := range p.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), opts)
+		c, derr := dialVault(ctx, vaultReg(ep), opts)
 		if derr != nil {
 			lastErr = derr
 			continue
@@ -437,7 +437,7 @@ func SignPrehashInVault(ctx context.Context, p VaultOpParams, digest []byte) (*S
 	opts := vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify}
 	var lastErr error
 	for _, ep := range p.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), opts)
+		c, derr := dialVault(ctx, vaultReg(ep), opts)
 		if derr != nil {
 			lastErr = derr
 			continue
@@ -467,7 +467,7 @@ func GetPublicKeyInVault(ctx context.Context, p VaultOpParams) (*PublicKeyResult
 	var lastErr error
 	var deletedBy error // a vault's answer that the key was deleted
 	for _, ep := range p.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), opts)
+		c, derr := dialVault(ctx, vaultReg(ep), opts)
 		if derr != nil {
 			lastErr = derr
 			continue
@@ -537,7 +537,7 @@ func Create(ctx context.Context, p CreateParams) (*Result, error) {
 		return nil, err
 	}
 
-	con := vault.NewStaticConstellation(p.Endpoints, vault.DialOptions{
+	con := newStaticConstellation(p.Endpoints, vault.DialOptions{
 		ClientCert:  cert,
 		VaultPolicy: verify,
 	})
@@ -600,7 +600,7 @@ func CreateInVault(ctx context.Context, p VaultCreateParams) (*Result, error) {
 	if err := withOwnerToken(ctx, p, addr, &opts); err != nil {
 		return nil, err
 	}
-	con := vault.NewStaticConstellation(addr.Endpoints, opts)
+	con := newStaticConstellation(addr.Endpoints, opts)
 	results, _, err := con.CreateKeyShares(ctx, addr.Handle, p.Secret, threshold, grant)
 	if err != nil {
 		return nil, fmt.Errorf("create key shares: %w", err)
@@ -651,7 +651,7 @@ func KeyPolicyRaw(ctx context.Context, p VaultOpParams) (json.RawMessage, error)
 	}
 	var lastErr error = ErrKeyNotFound
 	for _, ep := range p.Endpoints {
-		c, err := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify})
+		c, err := dialVault(ctx, vaultReg(ep), vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify})
 		if err != nil {
 			lastErr = err
 			continue

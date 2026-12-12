@@ -113,7 +113,7 @@ func CheckReCreatedName(ctx context.Context, d *api.VaultDirectory, ownerTok, at
 	}
 	read := 0
 	for _, ep := range d.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
+		c, derr := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
 		if derr != nil {
 			return fmt.Errorf("check %s on %s: %w", handle, ep, derr)
 		}

@@ -191,7 +191,7 @@ func KeyApproval(ctx context.Context, t KeyTarget, op vault.Operation) (binding 
 	// before anything is approved.
 	var policy *vault.KeyPolicy
 	for _, ep := range t.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(t.Bearer)})
+		c, derr := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(t.Bearer)})
 		if derr != nil {
 			continue
 		}

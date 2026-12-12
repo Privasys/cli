@@ -26,7 +26,7 @@ func ReadMemberPending(ctx context.Context, d *api.VaultDirectory, tok, attTok, 
 	}
 	out := make([]vault.AttestationProfile, 0, len(d.Endpoints))
 	for _, ep := range d.Endpoints {
-		c, err := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(tok)})
+		c, err := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(tok)})
 		if err != nil {
 			return nil, fmt.Errorf("read the staged builds on %s: %w", ep, err)
 		}
@@ -60,7 +60,7 @@ func ReadMemberSuccessor(ctx context.Context, d *api.VaultDirectory, tok, attTok
 	}
 	out := make([]json.RawMessage, 0, len(d.Endpoints))
 	for _, ep := range d.Endpoints {
-		c, err := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(tok)})
+		c, err := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(tok)})
 		if err != nil {
 			return nil, fmt.Errorf("read the successor on %s: %w", ep, err)
 		}

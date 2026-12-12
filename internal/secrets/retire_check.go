@@ -372,7 +372,7 @@ func VaultCanonicaliser(d *api.VaultDirectory, ownerTok, attTok string) Canonica
 		var first json.RawMessage
 		var firstPD string
 		for _, ep := range d.Endpoints {
-			c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
+			c, derr := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
 			if derr != nil {
 				return nil, fmt.Errorf("canonicalise on %s: %w", ep, derr)
 			}

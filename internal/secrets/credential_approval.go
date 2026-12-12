@@ -292,7 +292,7 @@ func CredentialApprovals(ctx context.Context, t KeyTarget, op vault.Operation, b
 	}
 	var policy json.RawMessage
 	for _, ep := range t.Endpoints {
-		c, err := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(t.Bearer)})
+		c, err := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(t.Bearer)})
 		if err != nil {
 			continue
 		}

@@ -227,7 +227,7 @@ func HolderApprovals(
 	}()
 	var policy json.RawMessage
 	for _, ep := range t.Endpoints {
-		c, err := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(t.Bearer)})
+		c, err := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(t.Bearer)})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", ep, err)
 		}

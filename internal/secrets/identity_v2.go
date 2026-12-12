@@ -54,7 +54,7 @@ func ConstellationIdentities(ctx context.Context, endpoints []string, mrenclave,
 	ids := make([]PinnedIdentity, 0, len(endpoints))
 	seen := map[string]string{}
 	for _, ep := range endpoints {
-		c, err := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify})
+		c, err := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", ep, err)
 		}

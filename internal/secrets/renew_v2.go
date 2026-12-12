@@ -102,7 +102,7 @@ func RenewV2(ctx context.Context, p RenewV2Params) (*Result, error) {
 		for j := range shares[i].Data {
 			shares[i].Data[j] = 0
 		}
-		c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{ClientCert: cert, AuthToken: staticToken(p.TargetToken), VaultPolicy: verify})
+		c, derr := dialVault(ctx, vaultReg(ep), vault.DialOptions{ClientCert: cert, AuthToken: staticToken(p.TargetToken), VaultPolicy: verify})
 		if derr == nil {
 			_, derr = c.CreateKeyRenewal(ctx, next, share, grant, renewal)
 			c.Close()
@@ -137,7 +137,7 @@ func carriedPolicy(ctx context.Context, src *api.VaultDirectory, ownerTok, attTo
 	var version uint32
 	var digest string
 	for _, ep := range src.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
+		c, derr := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
 		if derr != nil {
 			return nil, 0, fmt.Errorf("read the policy to carry from %s: %w", ep, derr)
 		}
@@ -170,7 +170,7 @@ func keyInfoAt(ctx context.Context, d *api.VaultDirectory, ownerTok, attTok, han
 	var first *vault.KeyInfo
 	var lastErr error
 	for _, ep := range d.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
+		c, derr := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
 		if derr != nil {
 			lastErr = derr
 			continue

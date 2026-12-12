@@ -103,7 +103,7 @@ func listGenerations(ctx context.Context, d *api.VaultDirectory, ownerTok, attTo
 		return nil, nil, false
 	}
 	for _, ep := range d.Endpoints {
-		c, derr := vault.Dial(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
+		c, derr := dialVault(ctx, vaultReg(ep), vault.DialOptions{VaultPolicy: verify, AuthToken: staticToken(ownerTok)})
 		if derr != nil {
 			continue
 		}
