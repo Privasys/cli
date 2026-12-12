@@ -32,10 +32,9 @@ type endpoint struct {
 func (e endpoint) options() *rc.Options {
 	opts := &rc.Options{ServerName: e.serverName, Timeout: e.timeout,
 		Attestation: rc.AttestationDeterministic, Trust: rc.TrustFleet,
-		// Prefer, not RequireHybrid, until every enclave runtime is known to
-		// offer the hybrid group (the GPU runtime is not yet checked); attest
-		// shows the negotiated group.
-		KeyExchange: rc.KeyExchangePrefer}
+		// Every enclave runtime offers the hybrid post-quantum group (checked
+		// 2026-12-12, the GPU runtime included), so the CLI requires it.
+		KeyExchange: rc.KeyExchangeRequireHybrid}
 	if len(e.challenge) > 0 {
 		opts.Attestation = rc.AttestationChallenge
 		if len(e.challenge) == rc.ContextLen {
