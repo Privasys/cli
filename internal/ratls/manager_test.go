@@ -55,6 +55,10 @@ func TestEndpointOptions(t *testing.T) {
 	if o := (endpoint{}).options(); o.Trust != rc.TrustFleet || o.Attestation != rc.AttestationDeterministic || o.Context != nil {
 		t.Errorf("options without a challenge = %+v", o)
 	}
+	// Prefer until every enclave runtime is known to offer the hybrid group.
+	if o.KeyExchange != rc.KeyExchangePrefer {
+		t.Errorf("key exchange = %v, want prefer", o.KeyExchange)
+	}
 }
 
 // Anything missing that the check needs stops the read before a connection.

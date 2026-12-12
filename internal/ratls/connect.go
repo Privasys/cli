@@ -31,7 +31,11 @@ type endpoint struct {
 // the Privasys fleet anchors, and a challenge is bound to the connection.
 func (e endpoint) options() *rc.Options {
 	opts := &rc.Options{ServerName: e.serverName, Timeout: e.timeout,
-		Attestation: rc.AttestationDeterministic, Trust: rc.TrustFleet}
+		Attestation: rc.AttestationDeterministic, Trust: rc.TrustFleet,
+		// Prefer, not RequireHybrid, until every enclave runtime is known to
+		// offer the hybrid group (the GPU runtime is not yet checked); attest
+		// shows the negotiated group.
+		KeyExchange: rc.KeyExchangePrefer}
 	if len(e.challenge) > 0 {
 		opts.Attestation = rc.AttestationChallenge
 		if len(e.challenge) == rc.ContextLen {

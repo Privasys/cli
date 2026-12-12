@@ -15,6 +15,7 @@ import (
 
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/config"
+	"github.com/Privasys/cli/internal/pqtls"
 )
 
 // Build version, injected via -ldflags at release time.
@@ -149,6 +150,17 @@ func loadEnv(cmd *cobra.Command) (*Env, error) {
 	}
 	if err := checkPlatform(cmd, cfg); err != nil {
 		return nil, err
+	}
+	// The platform and identity provider this command talks to must
+	// negotiate the post-quantum key exchange, a private deployment's too.
+	// (checkPlatform has refused plain http already; commands that never
+	// talk to a platform, such as config, may hold a bad address to fix.)
+	if usesPlatform(cmd) {
+		for _, u := range []string{cfg.Endpoint, cfg.Issuer} {
+			if err := pqtls.RequireURL(u); err != nil {
+				return nil, usagef("%v; nothing was sent", err)
+			}
+		}
 	}
 	if v, _ := cmd.Flags().GetString("account"); v != "" {
 		cfg.Account = v

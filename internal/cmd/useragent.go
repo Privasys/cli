@@ -6,6 +6,8 @@ package cmd
 import (
 	"net/http"
 	"runtime"
+
+	"github.com/Privasys/cli/internal/pqtls"
 )
 
 // userAgent names this CLI on every HTTP request it makes, so the control
@@ -31,10 +33,16 @@ func (t *uaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // installUserAgent wraps the default transport, which every HTTP client of
-// the CLI and its MCP server uses (none sets a transport of its own).
+// the CLI and its MCP server uses (none sets a transport of its own), and
+// libraries' clients with no transport too: under the User-Agent, the
+// post-quantum requirement for Privasys hosts (package pqtls).
 func installUserAgent() {
 	if _, done := http.DefaultTransport.(*uaTransport); done {
 		return
 	}
-	http.DefaultTransport = &uaTransport{base: http.DefaultTransport, ua: userAgent()}
+	var base http.RoundTripper = http.DefaultTransport
+	if t, ok := base.(*http.Transport); ok {
+		base = pqtls.New(t)
+	}
+	http.DefaultTransport = &uaTransport{base: base, ua: userAgent()}
 }
