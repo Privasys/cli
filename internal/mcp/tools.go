@@ -1152,7 +1152,7 @@ func (s *Server) registerTools() {
 				// The platform token goes only to a route the runtime verifies
 				// it on; an app's own paths get none unless `auth` names one.
 				appTok := ""
-				if aType == "container" && ratls.PlatformTokenGated(app, path) {
+				if aType == "container" && ratls.PlatformTokenGated(app, method, path) {
 					appTok = d.Token
 				}
 				if mode, _ := args["auth"].(string); mode != "" {

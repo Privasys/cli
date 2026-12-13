@@ -126,18 +126,26 @@ func Call(ctx context.Context, p CallParams, out io.Writer) (int, error) {
 	return 200, nil
 }
 
-// ConfigureEndpoint is the configure endpoint a container app declares in its
-// manifest, or "" when it declares none. It is found the way the control
-// plane finds the endpoint it arms in the runtime (configAPIFromManifest),
-// so the CLI and the runtime agree on which route is configure: the
-// container_mcp.configure section's endpoint; else the endpoint of the first
-// tool tagged role "config"; else the path of a container_mcp.config_api
-// block.
+// ConfigureEndpoint is the path of the configure route a container app
+// declares (ConfigureRoute), or "" when it declares none.
 func ConfigureEndpoint(app map[string]interface{}) string {
+	_, p := ConfigureRoute(app)
+	return p
+}
+
+// ConfigureRoute is the configure route a container app declares in its
+// manifest, its method and path, or two empty strings when it declares none.
+// It is found the way the control plane finds the route it arms in the
+// runtime (configAPIFromManifest), so the CLI and the runtime agree on which
+// route is configure: the container_mcp.configure section's endpoint; else
+// the endpoint of the first tool tagged role "config"; else the path of a
+// container_mcp.config_api block. Only config_api names a method (POST when
+// it names none); the other two are POST.
+func ConfigureRoute(app map[string]interface{}) (method, path string) {
 	mcp, _ := app["container_mcp"].(map[string]interface{})
 	if cfg, ok := mcp["configure"].(map[string]interface{}); ok {
 		if ep, _ := cfg["endpoint"].(string); ep != "" {
-			return ep
+			return http.MethodPost, ep
 		}
 	}
 	tools, _ := mcp["tools"].([]interface{})
@@ -145,16 +153,38 @@ func ConfigureEndpoint(app map[string]interface{}) string {
 		tm, _ := t.(map[string]interface{})
 		if role, _ := tm["role"].(string); role == "config" {
 			if ep, _ := tm["endpoint"].(string); ep != "" {
-				return ep
+				return http.MethodPost, ep
 			}
 		}
 	}
 	if api, ok := mcp["config_api"].(map[string]interface{}); ok {
 		if p, _ := api["path"].(string); p != "" {
-			return p
+			m, _ := api["method"].(string)
+			if m = strings.ToUpper(strings.TrimSpace(m)); m == "" {
+				m = http.MethodPost
+			}
+			return m, p
 		}
 	}
-	return ""
+	return "", ""
+}
+
+// configureGated reports whether a call with this method and path reaches the
+// runtime's configure gate, as the runtime matches it (routeauth
+// MethodMatches): any POST to the path, since a POST body can carry a method
+// override the gate cannot read; else the declared method itself, HEAD
+// counting as GET. An empty method is the call's default, POST.
+func configureGated(app map[string]interface{}, method, path string) bool {
+	want, ep := ConfigureRoute(app)
+	if ep == "" || !samePath(path, ep) {
+		return false
+	}
+	switch m := strings.ToUpper(strings.TrimSpace(method)); {
+	case m == "" || m == http.MethodPost || m == want:
+		return true
+	default:
+		return want == http.MethodGet && m == http.MethodHead
+	}
 }
 
 // IsConfigureEndpoint reports whether path is the configure endpoint the app
@@ -164,15 +194,17 @@ func IsConfigureEndpoint(app map[string]interface{}, path string) bool {
 	return ep != "" && samePath(path, ep)
 }
 
-// PlatformTokenGated reports whether a direct call to a CONTAINER app's path
-// is one the runtime itself verifies with the caller's platform token: the
-// app's configure endpoint, or a tool route the manifest declares
+// PlatformTokenGated reports whether a direct call to a CONTAINER app's method
+// and path is one the runtime itself verifies with the caller's platform
+// token: the app's configure route (configureGated: a GET to a path declared
+// for POST is not), or a tool route (any method of its path, as the runtime
+// guards it) the manifest declares
 // authenticated, owner or role(...), or prices with the caller paying. Only
 // such a call carries the platform token by default; the runtime reads it and
 // withholds it from the app. Any other call carries none, unless the caller
 // names a credential (--auth, --token).
-func PlatformTokenGated(app map[string]interface{}, path string) bool {
-	if IsConfigureEndpoint(app, path) {
+func PlatformTokenGated(app map[string]interface{}, method, path string) bool {
+	if configureGated(app, method, path) {
 		return true
 	}
 	mcp, _ := app["container_mcp"].(map[string]interface{})

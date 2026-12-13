@@ -29,7 +29,7 @@ import (
 // app's runtime consumes app_auth; a container's configure endpoint and
 // guarded or priced routes), else none.
 func directToken(app map[string]interface{}, aType, path, platform string) string {
-	if aType != "container" || ratls.PlatformTokenGated(app, path) {
+	if aType != "container" || ratls.PlatformTokenGated(app, "", path) {
 		return platform
 	}
 	return ""

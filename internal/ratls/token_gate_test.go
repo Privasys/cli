@@ -38,11 +38,11 @@ func TestPlatformTokenGoesOnlyToRuntimeGatedRoutes(t *testing.T) {
 		"/v1/sponsored":        false,
 		"/v1/unknown":          false,
 	} {
-		if got := PlatformTokenGated(app, path); got != want {
+		if got := PlatformTokenGated(app, "", path); got != want {
 			t.Errorf("%s: gated %v, want %v", path, got, want)
 		}
 	}
-	if PlatformTokenGated(map[string]interface{}{}, "/anything") {
+	if PlatformTokenGated(map[string]interface{}{}, "", "/anything") {
 		t.Error("an app without a manifest got the platform token")
 	}
 }

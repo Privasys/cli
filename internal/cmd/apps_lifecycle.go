@@ -2342,7 +2342,7 @@ sent.
 			if callPath == "" {
 				callPath = "/" + args[1]
 			}
-			if appTok == "" && aType == "container" && ratls.PlatformTokenGated(app, callPath) {
+			if appTok == "" && aType == "container" && ratls.PlatformTokenGated(app, httpMethod, callPath) {
 				appTok, err = auth.AccessToken(ctx, env.Cfg.Issuer)
 				if err != nil {
 					return err

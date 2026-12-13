@@ -56,7 +56,7 @@ func callAppDirect(ctx context.Context, env *Env, client *api.Client, appID, fn 
 	// app's runtime reads and consumes app_auth (the module never sees it), a
 	// container's only on its configure endpoint and guarded or priced routes.
 	appTok := ""
-	if aType != "container" || ratls.PlatformTokenGated(app, path) {
+	if aType != "container" || ratls.PlatformTokenGated(app, "", path) {
 		if appTok, err = auth.AccessToken(ctx, env.Cfg.Issuer); err != nil {
 			return nil, err
 		}
