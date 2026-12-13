@@ -51,7 +51,10 @@ func CreateThresholdKeyInVault(ctx context.Context, p VaultCreateParams, thresho
 	if err := withCreateApproval(ctx, p, addr, grant, &opts); err != nil {
 		return nil, nil, err
 	}
-	con := newStaticConstellation(addr.Endpoints, opts)
+	con, err := newStaticConstellation(ctx, addr.Endpoints, opts)
+	if err != nil {
+		return nil, nil, err
+	}
 	key, err := con.CreateThresholdKey(ctx, addr.Handle, grant, threshold)
 	if err != nil {
 		return nil, nil, err
@@ -71,7 +74,10 @@ func SignThresholdInVault(ctx context.Context, p VaultOpParams, message []byte) 
 	if err != nil {
 		return nil, err
 	}
-	con := newStaticConstellation(p.Endpoints, vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify})
+	con, err := newStaticConstellation(ctx, p.Endpoints, vault.DialOptions{AuthToken: staticToken(p.OwnerToken), VaultPolicy: verify})
+	if err != nil {
+		return nil, err
+	}
 	sig, alg, err := con.SignThreshold(ctx, p.Handle, message, 0)
 	if err != nil {
 		return nil, fmt.Errorf("threshold sign %q: %w", p.Handle, err)

@@ -537,10 +537,13 @@ func Create(ctx context.Context, p CreateParams) (*Result, error) {
 		return nil, err
 	}
 
-	con := newStaticConstellation(p.Endpoints, vault.DialOptions{
+	con, err := newStaticConstellation(ctx, p.Endpoints, vault.DialOptions{
 		ClientCert:  cert,
 		VaultPolicy: verify,
 	})
+	if err != nil {
+		return nil, err
+	}
 	results, _, err := con.CreateKeyShares(ctx, p.Handle, p.Secret, p.Threshold, grant)
 	if err != nil {
 		return nil, fmt.Errorf("create key shares: %w", err)
@@ -600,7 +603,10 @@ func CreateInVault(ctx context.Context, p VaultCreateParams) (*Result, error) {
 	if err := withOwnerToken(ctx, p, addr, &opts); err != nil {
 		return nil, err
 	}
-	con := newStaticConstellation(addr.Endpoints, opts)
+	con, err := newStaticConstellation(ctx, addr.Endpoints, opts)
+	if err != nil {
+		return nil, err
+	}
 	results, _, err := con.CreateKeyShares(ctx, addr.Handle, p.Secret, threshold, grant)
 	if err != nil {
 		return nil, fmt.Errorf("create key shares: %w", err)

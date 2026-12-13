@@ -4,31 +4,102 @@
 package secrets
 
 import (
+	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	ratls "enclave-os-mini/clients/go/ratls"
+	vault "github.com/Privasys/enclave-vaults-client/go/vault"
+
+	"github.com/Privasys/cli/internal/vaultrelease"
 )
 
-// No file of this package dials a vault but through vaultdial.go, which
-// requires the hybrid post-quantum key exchange.
-func TestVaultDialsRequireTheHybridGroup(t *testing.T) {
+// No file of the CLI dials a vault but through vaultdial.go, which checks the
+// vault build and requires the hybrid post-quantum key exchange.
+func TestVaultDialsGoThroughVaultdial(t *testing.T) {
 	direct := regexp.MustCompile(`\bvault\.(Dial|NewStaticConstellation|NewConstellation)\(`)
-	files, err := filepath.Glob("*.go")
+	root := filepath.Join("..", "..")
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if n := d.Name(); n == ".git" || n == "node_modules" || n == "dist" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || filepath.Base(p) == "vaultdial.go" {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if loc := direct.FindIndex(b); loc != nil {
+			t.Errorf("%s dials a vault directly at byte %d: use dialVault / newStaticConstellation", p, loc[0])
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range files {
-		if f == "vaultdial.go" || strings.HasSuffix(f, "_test.go") {
-			continue
+}
+
+// The wrappers check the vault build before anything is dialled, and refuse a
+// dial with no SGX MRENCLAVE pin.
+func TestVaultDialsRefuseAnUntrustedBuild(t *testing.T) {
+	saved := vaultBuildCheck
+	t.Cleanup(func() { vaultBuildCheck = saved })
+	var asked []string
+	refuse := errors.New("not published")
+	vaultBuildCheck = func(_ context.Context, m string) (string, error) {
+		asked = append(asked, m)
+		return "", refuse
+	}
+	ctx := context.Background()
+	mre := make([]byte, 32)
+	mre[0] = 0xab
+	pinned := vault.DialOptions{VaultPolicy: &ratls.VerificationPolicy{TEE: ratls.TeeTypeSGX, MRENCLAVE: mre}}
+
+	// 127.0.0.1:1 would refuse a connection: an error other than the check's
+	// would show the dial was attempted.
+	if _, err := dialVault(ctx, vaultReg("127.0.0.1:1"), pinned); !errors.Is(err, refuse) {
+		t.Fatalf("dialVault: %v", err)
+	}
+	if _, err := newStaticConstellation(ctx, []string{"127.0.0.1:1"}, pinned); !errors.Is(err, refuse) {
+		t.Fatalf("newStaticConstellation: %v", err)
+	}
+	if len(asked) != 2 || asked[0] != "ab"+strings.Repeat("00", 31) {
+		t.Fatalf("checked %q", asked)
+	}
+
+	for name, opts := range map[string]vault.DialOptions{
+		"no policy": {},
+		"TDX":       {VaultPolicy: &ratls.VerificationPolicy{TEE: ratls.TeeTypeTDX, MRENCLAVE: mre}},
+		"no pin":    {VaultPolicy: &ratls.VerificationPolicy{TEE: ratls.TeeTypeSGX}},
+	} {
+		if _, err := dialVault(ctx, vaultReg("127.0.0.1:1"), opts); !errors.Is(err, errVaultPolicy) {
+			t.Errorf("%s: %v", name, err)
 		}
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if loc := direct.FindIndex(b); loc != nil {
-			t.Errorf("%s dials a vault directly at byte %d: use dialVault / newStaticConstellation / newConstellation", f, loc[0])
-		}
+	}
+	if len(asked) != 2 {
+		t.Fatal("an unpinned dial reached the build check")
+	}
+}
+
+// The wrappers use the real check unless a test stands in for it, and with no
+// platform source it refuses.
+func TestVaultDialsUseTheReleaseCheck(t *testing.T) {
+	vaultrelease.UseNone()
+	mre := make([]byte, 32)
+	opts := vault.DialOptions{VaultPolicy: &ratls.VerificationPolicy{TEE: ratls.TeeTypeSGX, MRENCLAVE: mre}}
+	if _, err := dialVault(context.Background(), vaultReg("127.0.0.1:1"), opts); !errors.Is(err, vaultrelease.ErrNoSource) {
+		t.Fatalf("got %v", err)
 	}
 }

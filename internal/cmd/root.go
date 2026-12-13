@@ -16,6 +16,7 @@ import (
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/config"
 	"github.com/Privasys/cli/internal/pqtls"
+	"github.com/Privasys/cli/internal/vaultrelease"
 )
 
 // Build version, injected via -ldflags at release time.
@@ -161,6 +162,18 @@ func loadEnv(cmd *cobra.Command) (*Env, error) {
 				return nil, usagef("%v; nothing was sent", err)
 			}
 		}
+	}
+	// The vault builds this run trusts follow the endpoint, like the audience:
+	// each Privasys platform's published vault releases, and none for a
+	// private deployment, whose vaults need a signed release source of their
+	// own. The configuration cannot change this for the Privasys platforms.
+	switch {
+	case config.IsProduction(cfg.Endpoint):
+		vaultrelease.UseProduction()
+	case config.IsTestEndpoint(cfg.Endpoint):
+		vaultrelease.UseTest()
+	default:
+		vaultrelease.UseNone()
 	}
 	if v, _ := cmd.Flags().GetString("account"); v != "" {
 		cfg.Account = v

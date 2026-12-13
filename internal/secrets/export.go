@@ -91,11 +91,14 @@ func Export(ctx context.Context, p ExportParams) ([]byte, *ExportResult, error) 
 	// Export shares as the owner and reconstruct. App volume DEKs are stored as
 	// generation-prefixed shares (the manager's KEK-rotation layout); user
 	// secrets are raw shares.
-	con := newStaticConstellation(p.Endpoints, vault.DialOptions{
+	con, err := newStaticConstellation(ctx, p.Endpoints, vault.DialOptions{
 		VaultPolicy:    verify,
 		AuthToken:      vault.StaticToken(authTok),
 		BindingMembers: bindingMembers,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
 	var secret []byte
 	var results []vault.EndpointResult
 	if p.GenerationSize > 0 {
