@@ -173,7 +173,11 @@ func loadEnv(cmd *cobra.Command) (*Env, error) {
 	case config.IsTestEndpoint(cfg.Endpoint):
 		vaultrelease.UseTest()
 	default:
-		vaultrelease.UseNone()
+		// A configuration that cannot be used trusts no vault, and each
+		// vault command says why; the rest of the CLI works.
+		_ = vaultrelease.UsePrivate(vaultrelease.Private{
+			Source: cfg.VaultReleaseSource, Asset: cfg.VaultReleaseAsset, Keys: cfg.VaultReleaseKeys,
+		})
 	}
 	if v, _ := cmd.Flags().GetString("account"); v != "" {
 		cfg.Account = v

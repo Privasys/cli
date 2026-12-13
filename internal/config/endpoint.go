@@ -106,6 +106,9 @@ func (c *Configuration) PlatformAudience() string {
 func (c *Configuration) UseEndpoint(endpoint string) {
 	if !sameOrigin(c.Endpoint, endpoint) {
 		c.Audience = ""
+		// So is the vault release source: another server's vaults are not
+		// trusted from this one's releases.
+		c.VaultReleaseSource, c.VaultReleaseAsset, c.VaultReleaseKeys = "", "", nil
 	}
 	c.Endpoint = endpoint
 }

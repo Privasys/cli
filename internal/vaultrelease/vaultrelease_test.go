@@ -17,79 +17,96 @@ import (
 
 func build(c string) string { return strings.Repeat(c, 64) }
 
-// fixture serves a release list (api) and the release assets (dl) from two
-// TLS servers, like api.github.com and github.com, and counts what each got.
+// rel is one release the fixture serves: its assets by name.
+type rel struct {
+	tag        string
+	draft, pre bool
+	assets     map[string]string
+	elsewhere  bool // the assets' URLs point off the release
+}
+
+// fixture serves a repository's release list (api) and its assets (dl) from
+// two TLS servers, like api.github.com and github.com, and counts what each
+// got.
 type fixture struct {
 	api, dl         *httptest.Server
 	apiHits, dlHits int32
 	apiAuth, dlAuth atomic.Value
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T, repo string, rels ...rel) *fixture {
 	t.Helper()
 	f := &fixture{}
 	f.apiAuth.Store("")
 	f.dlAuth.Store("")
-	assets := map[string]string{ // path -> body
-		"vault-v0.63.0/mrenclave.txt":     build("a"),
-		"vault-v0.63.0/mrenclave.dev.txt": build("b") + "\n",
-		"vault-v0.64.0/mrenclave.txt":     build("d"), // draft
-		"vault-v0.62.1/mrenclave.txt":     build("c"), // prerelease
-		"vault-v0.61.0/mrenclave.txt":     build("9"), // published, below the floor
-		"evil-v1/mrenclave.txt":           build("e"),
-	}
+	prefix := "/" + repo + "/releases/download/"
 	f.dl = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&f.dlHits, 1)
 		if a := r.Header.Get("Authorization"); a != "" {
 			f.dlAuth.Store(a)
 		}
-		body, ok := assets[strings.TrimPrefix(r.URL.Path, "/download/")]
-		if !ok {
-			http.NotFound(w, r)
-			return
+		tag, name, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, prefix), "/")
+		for _, rl := range rels {
+			if body, ok := rl.assets[name]; ok && rl.tag == tag && strings.HasPrefix(r.URL.Path, prefix) {
+				_, _ = w.Write([]byte(body))
+				return
+			}
 		}
-		_, _ = w.Write([]byte(body))
+		http.NotFound(w, r)
 	}))
 	t.Cleanup(f.dl.Close)
-	asset := func(tag string, names ...string) []map[string]string {
-		var out []map[string]string
-		for _, n := range names {
-			out = append(out, map[string]string{"name": n, "browser_download_url": f.dl.URL + "/download/" + tag + "/" + n})
-		}
-		return out
-	}
 	f.api = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&f.apiHits, 1)
 		f.apiAuth.Store(r.Header.Get("Authorization"))
-		_ = json.NewEncoder(w).Encode([]map[string]any{
-			{"tag_name": "vault-v0.64.0", "draft": true, "assets": asset("vault-v0.64.0", "mrenclave.txt")},
-			{"tag_name": "vault-v0.63.0", "assets": asset("vault-v0.63.0", "mrenclave.txt", "mrenclave.dev.txt")},
-			{"tag_name": "vault-v0.62.1", "prerelease": true, "assets": asset("vault-v0.62.1", "mrenclave.txt")},
-			{"tag_name": "vault-v0.62.0", "assets": []map[string]string{{"name": "mrenclave.txt", "browser_download_url": "https://elsewhere.example/x"}}},
-			{"tag_name": "vault-v0.61.0", "assets": asset("vault-v0.61.0", "mrenclave.txt")},
-			{"tag_name": "evil-v1", "assets": asset("evil-v1", "mrenclave.txt")},
-		})
+		if r.URL.Path != "/repos/"+repo+"/releases" {
+			http.NotFound(w, r)
+			return
+		}
+		var out []map[string]any
+		for _, rl := range rels {
+			var as []map[string]string
+			for n := range rl.assets {
+				u := f.dl.URL + prefix + rl.tag + "/" + n
+				if rl.elsewhere {
+					u = "https://elsewhere.example/" + n
+				}
+				as = append(as, map[string]string{"name": n, "browser_download_url": u})
+			}
+			out = append(out, map[string]any{"tag_name": rl.tag, "draft": rl.draft, "prerelease": rl.pre, "assets": as})
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	}))
 	t.Cleanup(f.api.Close)
 
-	savedAPI, savedAsset, savedHost, savedHTTP := vaultReleasesAPI, vaultReleaseAsset, githubAPIHost, releaseHTTP
+	savedAPI, savedDL, savedHost, savedHTTP := githubAPIBase, githubDownloadBase, githubAPIHost, releaseHTTP
 	t.Cleanup(func() {
-		vaultReleasesAPI, vaultReleaseAsset, githubAPIHost, releaseHTTP = savedAPI, savedAsset, savedHost, savedHTTP
+		githubAPIBase, githubDownloadBase, githubAPIHost, releaseHTTP = savedAPI, savedDL, savedHost, savedHTTP
 		UseNone()
 	})
-	vaultReleasesAPI, vaultReleaseAsset = f.api.URL+"/releases", f.dl.URL+"/download/"
+	githubAPIBase, githubDownloadBase = f.api.URL+"/repos/", f.dl.URL+"/"
 	u, _ := url.Parse(f.api.URL)
 	githubAPIHost = u.Host
-	// Both test servers' certificates.
 	pool := f.api.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	pool.AddCert(f.dl.Certificate())
 	releaseHTTP = f.api.Client()
 	return f
 }
 
+// privasysReleases is a release history of Privasys's vaults.
+func privasysReleases() []rel {
+	return []rel{
+		{tag: "vault-v0.64.0", draft: true, assets: map[string]string{"mrenclave.txt": build("d")}},
+		{tag: "vault-v0.63.0", assets: map[string]string{"mrenclave.txt": build("a"), "mrenclave.dev.txt": build("b") + "\n"}},
+		{tag: "vault-v0.62.1", pre: true, assets: map[string]string{"mrenclave.txt": build("c")}},
+		{tag: "vault-v0.62.0", elsewhere: true, assets: map[string]string{"mrenclave.txt": build("8")}},
+		{tag: "vault-v0.61.0", assets: map[string]string{"mrenclave.txt": build("9")}},
+		{tag: "evil-v1", assets: map[string]string{"mrenclave.txt": build("e")}},
+	}
+}
+
 // No platform source, no vault build: a private deployment trusts none.
 func TestNoSourceTrustsNothing(t *testing.T) {
-	f := newFixture(t)
+	f := newFixture(t, PrivasysRepo, privasysReleases()...)
 	UseNone()
 	if _, err := Check(context.Background(), build("a")); !errors.Is(err, ErrNoSource) {
 		t.Fatalf("got %v", err)
@@ -102,7 +119,7 @@ func TestNoSourceTrustsNothing(t *testing.T) {
 // Each platform trusts its own asset of a published release at or above the
 // floor, and nothing else.
 func TestEachPlatformTrustsItsOwnPublishedBuilds(t *testing.T) {
-	newFixture(t)
+	newFixture(t, PrivasysRepo, privasysReleases()...)
 	ctx := context.Background()
 
 	UseProduction()
@@ -110,7 +127,7 @@ func TestEachPlatformTrustsItsOwnPublishedBuilds(t *testing.T) {
 		t.Fatalf("production build: %q %v", tag, err)
 	}
 	for name, b := range map[string]string{
-		"the test build": build("b"), "a draft": build("d"), "a prerelease": build("c"),
+		"the test build": build("b"), "a draft": build("d"), "a prerelease": build("c"), "an asset elsewhere": build("8"),
 		"below the floor": build("9"), "another tag": build("e"), "unknown": build("f"), "not hex": "xyz",
 	} {
 		if _, err := Check(ctx, b); !errors.Is(err, ErrUnpublished) {
@@ -129,7 +146,7 @@ func TestEachPlatformTrustsItsOwnPublishedBuilds(t *testing.T) {
 
 // An answer is kept for the process, and a new platform starts afresh.
 func TestAnswersAreKeptForTheRun(t *testing.T) {
-	f := newFixture(t)
+	f := newFixture(t, PrivasysRepo, privasysReleases()...)
 	ctx := context.Background()
 	UseProduction()
 	for i := 0; i < 3; i++ {
@@ -150,7 +167,7 @@ func TestAnswersAreKeptForTheRun(t *testing.T) {
 
 // GITHUB_TOKEN goes to the API host only, never with an asset download.
 func TestTheTokenGoesToTheAPIOnly(t *testing.T) {
-	f := newFixture(t)
+	f := newFixture(t, PrivasysRepo, privasysReleases()...)
 	t.Setenv("GITHUB_TOKEN", "ghp_test")
 	UseProduction()
 	if _, err := Check(context.Background(), build("a")); err != nil {
@@ -165,7 +182,6 @@ func TestTheTokenGoesToTheAPIOnly(t *testing.T) {
 	if got := f.dlAuth.Load().(string); got != "" {
 		t.Fatalf("the token went with an asset download: %q", got)
 	}
-	// And not to the API over plain http.
 	if isAPIHost(&url.URL{Scheme: "http", Host: githubAPIHost}) {
 		t.Fatal("plain http counted as the API host")
 	}

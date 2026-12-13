@@ -48,6 +48,14 @@ type Configuration struct {
 	// endpoint, which needs one. The two Privasys platforms each have their own,
 	// whatever is set here (PlatformAudience).
 	Audience string `yaml:"audience,omitempty"`
+	// A private deployment's vault release source: the repository
+	// (github.com/<owner>/<name>), the release file holding the build, and
+	// the keys ("ed25519:<base64>", "ml-dsa-65:<base64>") that sign each
+	// release's statement. Saved here only, never taken from a server, and
+	// unused on the two Privasys platforms, whose sources are fixed.
+	VaultReleaseSource string   `yaml:"vault_release_source,omitempty"`
+	VaultReleaseAsset  string   `yaml:"vault_release_asset,omitempty"`
+	VaultReleaseKeys   []string `yaml:"vault_release_keys,omitempty"`
 }
 
 // File is the whole config document.
@@ -186,8 +194,19 @@ func (f *File) Set(key, value string) error {
 			return fmt.Errorf("format must be one of table|json|yaml")
 		}
 		c.Format = value
+	case "vault-release-source":
+		c.VaultReleaseSource = value
+	case "vault-release-asset":
+		c.VaultReleaseAsset = value
+	case "vault-release-keys":
+		c.VaultReleaseKeys = nil
+		for _, k := range strings.Split(value, ",") {
+			if k = strings.TrimSpace(k); k != "" {
+				c.VaultReleaseKeys = append(c.VaultReleaseKeys, k)
+			}
+		}
 	default:
-		return fmt.Errorf("unknown key %q (valid: endpoint, issuer, account, audience, format)", key)
+		return fmt.Errorf("unknown key %q (valid: endpoint, issuer, account, audience, format, vault-release-source, vault-release-asset, vault-release-keys)", key)
 	}
 	return f.Save()
 }
@@ -206,6 +225,12 @@ func (f *File) Get(key string) (string, error) {
 		return c.PlatformAudience(), nil
 	case "format":
 		return c.Format, nil
+	case "vault-release-source":
+		return c.VaultReleaseSource, nil
+	case "vault-release-asset":
+		return c.VaultReleaseAsset, nil
+	case "vault-release-keys":
+		return strings.Join(c.VaultReleaseKeys, ","), nil
 	case "current":
 		return f.Current, nil
 	default:

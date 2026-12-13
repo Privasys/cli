@@ -20,18 +20,24 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Privasys/cli/internal/envelope"
 )
 
 // The vault builds the CLI trusts on its own, without the control plane: the
 // published releases of Privasys's Enclave Vault, each stating its build in a
 // mrenclave.txt asset (the production platform's) and, from vault-v0.62.0, a
-// mrenclave.dev.txt asset (the test platform's), as the Wallet reads them.
+// mrenclave.dev.txt asset (the test platform's), as the Wallet reads them. A
+// private deployment's come from the repository its configuration names.
 var (
-	vaultReleasesAPI  = "https://api.github.com/repos/Privasys/enclave-vaults/releases?per_page=100"
-	vaultReleaseAsset = "https://github.com/Privasys/enclave-vaults/releases/download/"
+	githubAPIBase      = "https://api.github.com/repos/"
+	githubDownloadBase = "https://github.com/"
 	// githubAPIHost is the only host the optional GITHUB_TOKEN is sent to.
 	githubAPIHost = "api.github.com"
 )
+
+// PrivasysRepo is where Privasys's vault releases are published.
+const PrivasysRepo = "Privasys/enclave-vaults"
 
 // The asset each Privasys platform's vaults state their build in.
 const (
@@ -45,7 +51,12 @@ var floor = [3]int{0, 62, 0}
 
 const vaultReleaseMaxRead = 4096
 
-var vaultReleaseTag = regexp.MustCompile(`^vault-v(\d+)\.(\d+)\.(\d+)$`)
+var (
+	vaultReleaseTag = regexp.MustCompile(`^vault-v(\d+)\.(\d+)\.(\d+)$`)
+	// A private deployment's tags are its own; they must still be one plain
+	// path segment.
+	privateTag = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
+)
 
 // releaseHTTP reads the release list and assets.
 var releaseHTTP = &http.Client{Timeout: 30 * time.Second}
@@ -59,16 +70,29 @@ var ErrNoSource = errors.New("no vault release source for this platform")
 
 // Source is where a platform's vault builds are published.
 type Source struct {
-	// Platform names the platform in messages ("production", "test").
+	// Platform names the platform in messages.
 	Platform string
+	// Repo is the GitHub repository, owner/name.
+	Repo string
 	// Asset is the release asset stating the build.
 	Asset string
+	// Floor applies the Privasys tag form and floor.
+	Floor bool
+	// Pin, when set, requires a release statement every pinned key signed
+	// (statement.go). A private deployment's source always has one.
+	Pin *envelope.Pin
+}
+
+func (s *Source) releasesURL() string { return githubAPIBase + s.Repo + "/releases?per_page=100" }
+func (s *Source) assetURL(tag, name string) string {
+	return githubDownloadBase + s.Repo + "/releases/download/" + tag + "/" + name
 }
 
 var (
-	mu     sync.Mutex
-	active *Source
-	memo   = map[string]result{}
+	mu        sync.Mutex
+	active    *Source
+	activeErr error
+	memo      = map[string]result{}
 )
 
 type result struct {
@@ -77,19 +101,40 @@ type result struct {
 }
 
 // UseProduction makes this run trust the production platform's vault builds.
-func UseProduction() { use(&Source{Platform: "production", Asset: ProductionAsset}) }
+func UseProduction() {
+	use(&Source{Platform: "production", Repo: PrivasysRepo, Asset: ProductionAsset, Floor: true}, nil)
+}
 
 // UseTest makes this run trust the test platform's vault builds.
-func UseTest() { use(&Source{Platform: "test", Asset: TestAsset}) }
+func UseTest() {
+	use(&Source{Platform: "test", Repo: PrivasysRepo, Asset: TestAsset, Floor: true}, nil)
+}
 
-// UseNone makes this run trust no vault build: a private deployment's vaults
-// need a signed release source of their own.
-func UseNone() { use(nil) }
+// UseNone makes this run trust no vault build.
+func UseNone() { use(nil, nil) }
 
-func use(s *Source) {
+// UsePrivate makes this run trust a private deployment's vault builds: the
+// signed releases of the repository its configuration names (Private). A
+// configuration that cannot be used leaves the run trusting nothing, and the
+// error says why.
+func UsePrivate(p Private) error {
+	if p.IsZero() {
+		UseNone()
+		return nil
+	}
+	s, err := p.Build()
+	if err != nil {
+		use(nil, err)
+		return err
+	}
+	use(s, nil)
+	return nil
+}
+
+func use(s *Source, why error) {
 	mu.Lock()
 	defer mu.Unlock()
-	active = s
+	active, activeErr = s, why
 	memo = map[string]result{}
 }
 
@@ -98,10 +143,13 @@ func use(s *Source) {
 // withdrawn (marked a prerelease) is refused from the next run on.
 func Check(ctx context.Context, mrenclave string) (string, error) {
 	mu.Lock()
-	s := active
+	s, why := active, activeErr
 	mu.Unlock()
 	if s == nil {
-		return "", fmt.Errorf("%w: a private deployment's vaults are trusted only from a signed release source of their own, and none is configured", ErrNoSource)
+		if why != nil {
+			return "", fmt.Errorf("%w: the configured vault release source cannot be used: %v", ErrNoSource, why)
+		}
+		return "", fmt.Errorf("%w: a private deployment's vaults are trusted only from a signed release source of its own: set vault-release-source, vault-release-asset and vault-release-keys with `privasys config set`", ErrNoSource)
 	}
 	want := strings.ToLower(strings.TrimSpace(mrenclave))
 	key := s.Asset + "|" + want
@@ -130,9 +178,10 @@ func Published(ctx context.Context, mrenclave string) (string, error) {
 	return Check(ctx, mrenclave)
 }
 
-// published reads the releases: a draft, a prerelease, a tag of another form
-// or below the floor, or an asset anywhere but the release's own is never a
-// match.
+// published reads the releases. A draft, a prerelease, a tag of another form
+// (or below the floor, for Privasys), or an asset anywhere but the release's
+// own is never a match; with a pin, neither is a release whose statement does
+// not open under it or does not list the asset's exact bytes.
 func published(ctx context.Context, s *Source, want string) (string, error) {
 	if !hex64.MatchString(want) {
 		return "", fmt.Errorf("%w: %q is not a build", ErrUnpublished, want)
@@ -146,31 +195,64 @@ func published(ctx context.Context, s *Source, want string) (string, error) {
 			URL  string `json:"browser_download_url"`
 		} `json:"assets"`
 	}
-	body, err := releaseGet(ctx, vaultReleasesAPI, 4<<20)
+	body, err := releaseGet(ctx, s.releasesURL(), 4<<20)
 	if err != nil {
 		return "", fmt.Errorf("read the published vault releases: %w", err)
 	}
 	if err := json.Unmarshal(body, &releases); err != nil {
 		return "", fmt.Errorf("read the published vault releases: %w", err)
 	}
+	var refused error
 	for _, r := range releases {
-		if r.Draft || r.Prerelease || !atOrAboveFloor(r.Tag) {
+		if r.Draft || r.Prerelease {
 			continue
 		}
+		if s.Floor && !atOrAboveFloor(r.Tag) || !s.Floor && !privateTag.MatchString(r.Tag) {
+			continue
+		}
+		var assetURL, statementURL string
 		for _, a := range r.Assets {
-			if a.Name != s.Asset || a.URL != vaultReleaseAsset+r.Tag+"/"+s.Asset {
-				continue
-			}
-			got, err := releaseGet(ctx, a.URL, vaultReleaseMaxRead)
-			if err != nil {
-				return "", fmt.Errorf("read %s's build: %w", r.Tag, err)
-			}
-			if strings.ToLower(strings.TrimSpace(string(got))) == want {
-				return r.Tag, nil
+			switch {
+			case a.Name == s.Asset && a.URL == s.assetURL(r.Tag, s.Asset):
+				assetURL = a.URL
+			case a.Name == StatementAsset && a.URL == s.assetURL(r.Tag, StatementAsset):
+				statementURL = a.URL
 			}
 		}
+		if assetURL == "" {
+			continue
+		}
+		got, err := releaseGet(ctx, assetURL, vaultReleaseMaxRead)
+		if err != nil {
+			return "", fmt.Errorf("read %s's build: %w", r.Tag, err)
+		}
+		if strings.ToLower(strings.TrimSpace(string(got))) != want {
+			continue
+		}
+		if s.Pin == nil {
+			return r.Tag, nil
+		}
+		if statementURL == "" {
+			refused = fmt.Errorf("%s has no %s", r.Tag, StatementAsset)
+			continue
+		}
+		raw, err := releaseGet(ctx, statementURL, statementMaxRead)
+		if err != nil {
+			return "", fmt.Errorf("read %s's %s: %w", r.Tag, StatementAsset, err)
+		}
+		if err := verifyStatement(s, r.Tag, got, raw); err != nil {
+			refused = fmt.Errorf("%s: %w", r.Tag, err)
+			continue
+		}
+		return r.Tag, nil
 	}
-	return "", fmt.Errorf("%w (vault-v%d.%d.%d or later, %s)", ErrUnpublished, floor[0], floor[1], floor[2], s.Asset)
+	if refused != nil {
+		return "", fmt.Errorf("%w: %v", ErrUnpublished, refused)
+	}
+	if s.Floor {
+		return "", fmt.Errorf("%w (vault-v%d.%d.%d or later, %s)", ErrUnpublished, floor[0], floor[1], floor[2], s.Asset)
+	}
+	return "", fmt.Errorf("%w (%s, %s)", ErrUnpublished, s.Repo, s.Asset)
 }
 
 // atOrAboveFloor: the tag is vault-vX.Y.Z and not older than the floor.
