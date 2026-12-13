@@ -167,7 +167,10 @@ func (s *Server) registerTools() {
 					exportable = v
 				}
 				attTok, _ := auth.AccessTokenForAudience(ctx, d.Issuer, "attestation-server")
-				endpoints, mrenclave, attServer := mcpConstellation(ctx, d)
+				endpoints, mrenclave, attServer, err := mcpConstellation(ctx, d)
+				if err != nil {
+					return nil, err
+				}
 				return secrets.Create(ctx, secrets.CreateParams{
 					Issuer: d.Issuer, Bearer: d.Token, Sub: sub,
 					Handle: "users/" + sub + "/" + name, Secret: material, Exportable: exportable,
@@ -203,7 +206,7 @@ func (s *Server) registerTools() {
 					return nil, errors.New("could not determine your subject from the session")
 				}
 				attTok, _ := auth.AccessTokenForAudience(ctx, d.Issuer, "attestation-server")
-				endpoints, mrenclave, attServer := mcpConstellation(ctx, d)
+				endpoints, mrenclave, attServer, cerr := mcpConstellation(ctx, d)
 				// The secret's home: after a vault roll it may be a
 				// constellation other than the active one.
 				audience := ""
@@ -212,6 +215,8 @@ func (s *Server) registerTools() {
 					handle = info.Handle // the newest generation
 					endpoints, mrenclave, attServer = home.Endpoints, home.MRENCLAVE, home.AttestationServer
 					audience = home.OIDCAudience
+				} else if cerr != nil {
+					return nil, cerr
 				}
 				if audience == "" {
 					if audience, err = secrets.AudienceFor(ctx, d.Client, endpoints, mrenclave); err != nil {
@@ -1536,22 +1541,22 @@ func resolveLatestVersion(ctx context.Context, d Deps, appID, ref string) (strin
 // privasys.json tool manifest, falling back to /<function>.
 // mcpConstellation resolves the active vault constellation for the agent's
 // user-secret ops via the directory (GET /api/v1/vaults — the same source
-// container apps and the SDK use), falling back to the built-in defaults if it
-// is unreachable. Mirrors the CLI's resolveConstellation.
-func mcpConstellation(ctx context.Context, d Deps) (endpoints []string, mrenclave, attServer string) {
-	endpoints, mrenclave, attServer = secrets.DefaultEndpoints, secrets.DefaultMRENCLAVE, secrets.DefaultAttServer
-	if dir, err := d.Client.VaultDirectory(ctx); err == nil {
-		if len(dir.Endpoints) > 0 {
-			endpoints = dir.Endpoints
-		}
-		if dir.MRENCLAVE != "" {
-			mrenclave = dir.MRENCLAVE
-		}
-		if dir.AttestationServer != "" {
-			attServer = dir.AttestationServer
-		}
+// container apps and the SDK use). There is no built-in vault build to fall
+// back on: without the directory it is an error. Mirrors the CLI's
+// resolveConstellation.
+func mcpConstellation(ctx context.Context, d Deps) (endpoints []string, mrenclave, attServer string, err error) {
+	dir, err := d.Client.VaultDirectory(ctx)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("no vault constellation: the vault directory could not be read: %w", err)
 	}
-	return endpoints, mrenclave, attServer
+	if len(dir.Endpoints) == 0 || dir.MRENCLAVE == "" {
+		return nil, "", "", errors.New("no vault constellation: the vault directory names none")
+	}
+	attServer = dir.AttestationServer
+	if attServer == "" {
+		attServer = secrets.DefaultAttServer
+	}
+	return dir.Endpoints, dir.MRENCLAVE, attServer, nil
 }
 
 // primaryVaultKeyType returns the key_type of a key's current primary version

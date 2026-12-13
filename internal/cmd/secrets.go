@@ -24,11 +24,13 @@ import (
 // user-secret op. Precedence: explicit --vault/--mrenclave/--attestation-server
 // flags win; otherwise discover the active constellation from the directory
 // (GET /api/v1/vaults — the same source container apps and the SDK use), so the
-// pin is never stale. The built-in prod defaults are only a last resort if the
-// directory is unavailable.
-func resolveConstellation(ctx context.Context, client *api.Client, endpoints []string, mrenclave, attServer string) ([]string, string, string) {
+// pin is never stale. There is no built-in vault build to fall back on: without
+// the directory, the vaults and their MRENCLAVE must come from the flags.
+func resolveConstellation(ctx context.Context, client *api.Client, endpoints []string, mrenclave, attServer string) ([]string, string, string, error) {
+	var dirErr error
 	if len(endpoints) == 0 || mrenclave == "" || attServer == "" {
-		if dir, err := client.VaultDirectory(ctx); err == nil {
+		dir, err := client.VaultDirectory(ctx)
+		if err == nil {
 			if len(endpoints) == 0 {
 				endpoints = dir.Endpoints
 			}
@@ -39,17 +41,19 @@ func resolveConstellation(ctx context.Context, client *api.Client, endpoints []s
 				attServer = dir.AttestationServer
 			}
 		}
-	}
-	if len(endpoints) == 0 {
-		endpoints = secrets.DefaultEndpoints
-	}
-	if mrenclave == "" {
-		mrenclave = secrets.DefaultMRENCLAVE
+		dirErr = err
 	}
 	if attServer == "" {
 		attServer = secrets.DefaultAttServer
 	}
-	return endpoints, mrenclave, attServer
+	if len(endpoints) == 0 || mrenclave == "" {
+		why := "it names none"
+		if dirErr != nil {
+			why = dirErr.Error()
+		}
+		return nil, "", "", fmt.Errorf("no vault constellation: the vault directory could not supply one (%s); pass --vault and --mrenclave", why)
+	}
+	return endpoints, mrenclave, attServer, nil
 }
 
 func newSecretsCmd() *cobra.Command {
@@ -116,7 +120,9 @@ Renew one you still need before then with 'privasys secrets renew'.`,
 			if err != nil {
 				return err
 			}
-			endpoints, mrenclave, attServer = resolveConstellation(ctx, client, endpoints, mrenclave, attServer)
+			if endpoints, mrenclave, attServer, err = resolveConstellation(ctx, client, endpoints, mrenclave, attServer); err != nil {
+				return err
+			}
 
 			handle := "users/" + sub + "/" + args[0]
 			res, err := secrets.Create(ctx, secrets.CreateParams{
@@ -223,7 +229,9 @@ a fingerprint, never the key.`,
 					audience = home.OIDCAudience
 				}
 			}
-			endpoints, mrenclave, attServer = resolveConstellation(ctx, client, endpoints, mrenclave, attServer)
+			if endpoints, mrenclave, attServer, err = resolveConstellation(ctx, client, endpoints, mrenclave, attServer); err != nil {
+				return err
+			}
 			if audience == "" {
 				// No home found (explicit vaults, or the lookup failed): the audience
 				// of the constellation those vaults belong to.

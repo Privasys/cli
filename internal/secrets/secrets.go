@@ -48,29 +48,11 @@ import (
 
 const grantPath = "/vault/key-creation-grant"
 
-// Last-resort fallbacks for the production vault constellation, used only when
-// the live directory (GET /api/v1/vaults) is unavailable. The CLI normally
-// discovers the active constellation (endpoints + MRENCLAVE + attestation
-// server) from the directory — the same source container apps and the SDK use —
-// so these need not track every vault cutover. The 2-of-4 SGX constellation,
-// one member per machine: Paris, London, Roubaix, Montreal.
-var DefaultEndpoints = []string{
-	"141.94.219.130:8619",  // Paris
-	"198.244.201.58:8619",  // London
-	"51.77.20.31:8619",     // Roubaix
-	"148.113.165.151:8619", // Montreal
-}
-
-const (
-	// Fallback pin (prod-v0.42.0, Paris, London, Roubaix, Montreal on 8619). The directory is the
-	// source of truth; this is only used if /api/v1/vaults can't be reached.
-	// Keep it current with the ACTIVE constellation: a stale value still
-	// answers on the old ports but holds none of the live keys, so a stale
-	// fallback fails obscurely — "key not found" or a policy denial — instead
-	// of simply being unreachable.
-	DefaultMRENCLAVE = "6313a1799cd5afc7d97b12572f1e21bca0b616cbd8bac6328b9c076a25abb5cb"
-	DefaultAttServer = cliratls.PrivasysAttServer
-)
+// DefaultAttServer is Privasys's attestation server. There is no built-in
+// vault build or vault address: the constellation comes from the directory
+// (GET /api/v1/vaults) or the caller's flags, because a compiled pin goes stale
+// at the next vault roll and would then trust a retired build.
+const DefaultAttServer = cliratls.PrivasysAttServer
 
 // CreateParams carries everything needed to create a user secret.
 type CreateParams struct {

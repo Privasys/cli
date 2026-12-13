@@ -20,11 +20,14 @@ import (
 )
 
 // devVaults resolves the vault endpoints, MRENCLAVE and threshold for the live
-// secrets tests, defaulting to the CLI's production constellation and allowing
-// the dev grant vaults to be supplied via PRIVASYS_E2E_VAULT* env vars.
-func devVaults() (endpoints []string, mrenclave string, threshold int) {
-	endpoints = secrets.DefaultEndpoints
-	mrenclave = secrets.DefaultMRENCLAVE
+// secrets tests from the PRIVASYS_E2E_VAULT* env vars. There is no built-in
+// constellation: without PRIVASYS_E2E_VAULTS and PRIVASYS_E2E_VAULT_MRENCLAVE
+// the test is skipped.
+func devVaults(t *testing.T) (endpoints []string, mrenclave string, threshold int) {
+	t.Helper()
+	if os.Getenv("PRIVASYS_E2E_VAULTS") == "" || os.Getenv("PRIVASYS_E2E_VAULT_MRENCLAVE") == "" {
+		t.Skip("set PRIVASYS_E2E_VAULTS and PRIVASYS_E2E_VAULT_MRENCLAVE to run the live secrets tests")
+	}
 	threshold = 2
 	if v := os.Getenv("PRIVASYS_E2E_VAULTS"); v != "" {
 		endpoints = strings.Split(v, ",")
@@ -64,7 +67,7 @@ func TestLiveSecretsCreate(t *testing.T) {
 	}
 	attTok, _ := auth.AccessTokenForAudience(ctx, issuer, "attestation-server")
 
-	endpoints, mrenclave, threshold := devVaults()
+	endpoints, mrenclave, threshold := devVaults(t)
 
 	name := "e2e-secret-" + randHex(4)
 	res, err := secrets.Create(ctx, secrets.CreateParams{
@@ -136,7 +139,7 @@ func TestLiveSecretsExport(t *testing.T) {
 		t.Fatal("no sub in session")
 	}
 	attTok, _ := auth.AccessTokenForAudience(ctx, issuer, "attestation-server")
-	endpoints, mrenclave, threshold := devVaults()
+	endpoints, mrenclave, threshold := devVaults(t)
 
 	// 2. Create an exportable secret as that user.
 	name := "e2e-export-" + randHex(4)
