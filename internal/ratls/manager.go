@@ -32,15 +32,20 @@ type ManagerParams struct {
 	Bearer       string // the caller's own platform token
 	// MaxBytes caps what is read from the body (0 = no cap).
 	MaxBytes int64
+	// DevImages accepts a dev image (OID 1.2 "dev"): set only for the test
+	// platform (see checkImageProfile).
+	DevImages bool
 }
 
 // managerPolicy is everything the manager must prove before it is sent the
 // bearer: a TDX quote verified by the attestation server, the recorded
-// runtime measurements, a production image, and the enclave id. The image
-// profile (OID 1.2) must be PRESENT and "production": the verifier on its own
-// accepts a leaf without it (images older than the marker), but every runtime
-// that serves logs (1.3 on the manager leaf) also carries 1.2. The chain to
-// the Privasys fleet anchors is checked during the handshake (connect).
+// runtime measurements, the image profile, and the enclave id. The image
+// profile (OID 1.2) must be PRESENT: the verifier on its own accepts a leaf
+// without it (images older than the marker), but every runtime that serves
+// logs (1.3 on the manager leaf) also carries 1.2. It must be "production",
+// or on the test platform "dev" (checkImageProfile, run by managerGet, as
+// for apps call and attest). The chain to the Privasys fleet anchors is
+// checked during the handshake (connect).
 func managerPolicy(p ManagerParams) (*rc.VerificationPolicy, error) {
 	if len(p.EnclaveID) != 16 {
 		return nil, errors.New("the enclave id is not a 16-byte UUID")
@@ -55,13 +60,12 @@ func managerPolicy(p ManagerParams) (*rc.VerificationPolicy, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.Runtime.policy(qv,
-		rc.ExpectedOid{OID: rc.OidEnclaveInstanceID, ExpectedValue: p.EnclaveID},
-		rc.ExpectedOid{OID: rc.OidImageProfile, ExpectedValue: []byte(productionProfile)}), nil
+	oids := []rc.ExpectedOid{{OID: rc.OidEnclaveInstanceID, ExpectedValue: p.EnclaveID}}
+	if !p.DevImages {
+		oids = append(oids, rc.ExpectedOid{OID: rc.OidImageProfile, ExpectedValue: []byte(productionProfile)})
+	}
+	return withImages(p.Runtime.policy(qv, oids...), p.DevImages), nil
 }
-
-// productionProfile is the exact image profile value a manager must carry.
-const productionProfile = "production"
 
 // ManagerError is a non-200 answer from the manager: its status and the
 // "error" field of a JSON body, if it had one (never written to out).
@@ -87,7 +91,7 @@ func managerGet(ctx context.Context, p ManagerParams, out io.Writer) (int, strin
 	if err != nil {
 		return 0, "", Refused("the enclave manager cannot be verified, so nothing was sent: %w", err)
 	}
-	client, err := connectVerified(endpoint{host: p.Host, port: p.Port, serverName: p.ServerName, challenge: NewNonce(), timeout: 60 * time.Second}, policy)
+	client, err := connectVerified(endpoint{host: p.Host, port: p.Port, serverName: p.ServerName, challenge: NewNonce(), timeout: 60 * time.Second, requireImageProfile: true, devImages: p.DevImages}, policy)
 	if err != nil {
 		return 0, "", err
 	}

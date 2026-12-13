@@ -19,6 +19,7 @@ import (
 	"github.com/Privasys/cli/internal/apppolicy"
 	"github.com/Privasys/cli/internal/apptarget"
 	"github.com/Privasys/cli/internal/auth"
+	"github.com/Privasys/cli/internal/config"
 	"github.com/Privasys/cli/internal/ratls"
 	"github.com/Privasys/cli/internal/secrets"
 )
@@ -1165,7 +1166,8 @@ func (s *Server) registerTools() {
 					Host: host, ServerName: host, AppName: name, AppType: aType,
 					Function: fn, Path: path, Method: method, Body: body, AppToken: appTok, Headers: headers,
 					Challenge: ratls.NewNonce(), AttServerURL: attURL, AttServerTok: attTok, Pin: pin,
-					Warn: func(s string) { warning = s },
+					DevImages: config.IsTestEndpoint(d.Endpoint),
+					Warn:      func(s string) { warning = s },
 				}, &buf)
 				if err != nil {
 					return nil, err
@@ -1425,6 +1427,7 @@ func (s *Server) registerTools() {
 					Host: host, Port: 443, ServerName: host,
 					Challenge: nonce, AttServerURL: attServerURL, AttServerTok: attTok,
 					Pin: pin, ExpectMR: mr, AllowedPlatformIDs: platforms,
+					DevImages: config.IsTestEndpoint(d.Endpoint),
 				})
 				if err != nil {
 					return nil, err

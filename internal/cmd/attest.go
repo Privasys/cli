@@ -14,6 +14,7 @@ import (
 	"github.com/Privasys/cli/internal/apppolicy"
 	"github.com/Privasys/cli/internal/apptarget"
 	"github.com/Privasys/cli/internal/auth"
+	"github.com/Privasys/cli/internal/config"
 	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/ratls"
 )
@@ -113,6 +114,7 @@ platform: only the quote and what you pin yourself are checked.
 				Host: serverName, Port: 443, ServerName: serverName,
 				Challenge: nonce, AttServerURL: attServer, AttServerTok: attTok,
 				Pin: pin, ExpectMR: mr, AllowedPlatformIDs: allowedPlatforms,
+				DevImages: config.IsTestEndpoint(env.Cfg.Endpoint),
 			})
 			if err != nil {
 				return err

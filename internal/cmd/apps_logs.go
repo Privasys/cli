@@ -16,6 +16,7 @@ import (
 
 	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/auth"
+	"github.com/Privasys/cli/internal/config"
 	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/ratls"
 )
@@ -97,9 +98,10 @@ them.`,
 				Host: where.dial, Port: where.port, ServerName: where.manager, EnclaveID: where.enclaveID,
 				Runtime:      where.runtime,
 				AttServerURL: defaultAttServer, AttServerTok: attTok,
-				Path:     "/api/v1/containers/" + url.PathEscape(where.container) + "/logs?" + q.Encode(),
-				Bearer:   bearer,
-				MaxBytes: maxLogTail,
+				DevImages: config.IsTestEndpoint(env.Cfg.Endpoint),
+				Path:      "/api/v1/containers/" + url.PathEscape(where.container) + "/logs?" + q.Encode(),
+				Bearer:    bearer,
+				MaxBytes:  maxLogTail,
 			}, out)
 			done()
 			if err != nil {

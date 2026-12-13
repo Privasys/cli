@@ -34,6 +34,9 @@ type CallParams struct {
 	// Pin is required: the host's recorded measurements, the app id and the
 	// running version's code hash the serving leaf must carry (PinFor).
 	Pin *AppPin
+	// DevImages accepts a dev image (OID 1.2 "dev"): set only for the test
+	// platform (see checkImageProfile).
+	DevImages bool
 	// Warn, when set, is told about the verified app before the request is
 	// sent: today, that its certificate says it is a development build
 	// (OID 5.4.11). The call goes ahead; a development build may run on any
@@ -66,8 +69,8 @@ func Call(ctx context.Context, p CallParams, out io.Writer) (int, error) {
 	}
 	// Verify the enclave BEFORE sending any application data (RA-TLS v2: the
 	// evidence was obtained after the handshake; this checks it).
-	client, err := connectVerified(endpoint{host: p.Host, serverName: p.ServerName, challenge: p.Challenge, timeout: 60 * time.Second},
-		p.Pin.policy(qv))
+	client, err := connectVerified(endpoint{host: p.Host, serverName: p.ServerName, challenge: p.Challenge, timeout: 60 * time.Second, devImages: p.DevImages},
+		withImages(p.Pin.policy(qv), p.DevImages))
 	if err != nil {
 		return 0, err
 	}

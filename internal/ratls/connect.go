@@ -25,6 +25,10 @@ type endpoint struct {
 	serverName string // SNI + Host header
 	challenge  []byte // non-empty selects challenge mode (evidence bound to the connection)
 	timeout    time.Duration
+	// requireImageProfile refuses a leaf without the image profile (OID 1.2).
+	requireImageProfile bool
+	// devImages accepts a dev image (the test platform only).
+	devImages bool
 }
 
 // options are the RA-TLS options of every direct command: the chain must reach
@@ -66,7 +70,11 @@ func connectVerified(e endpoint, policy *rc.VerificationPolicy) (*rc.Client, err
 	if err != nil {
 		return nil, err
 	}
-	if _, err := client.VerifyCertificate(policy); err != nil {
+	info, err := client.VerifyCertificate(policy)
+	if err == nil {
+		err = checkImageProfile(info.CustomOids, e.requireImageProfile, e.devImages)
+	}
+	if err != nil {
 		client.Close()
 		return nil, Refused("enclave attestation failed, refusing to send data: %w", err)
 	}

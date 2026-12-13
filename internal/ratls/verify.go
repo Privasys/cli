@@ -122,6 +122,9 @@ type Params struct {
 	// (hex, matched by the attestation server and the SDK against the platform
 	// identity of the verified evidence). Needs AttServerURL.
 	AllowedPlatformIDs []string
+	// DevImages accepts a dev image (OID 1.2 "dev"): set only for the test
+	// platform (see checkImageProfile).
+	DevImages bool
 }
 
 // teeOf maps the evidence family of a connection to the TEE type the
@@ -196,8 +199,12 @@ func Verify(ctx context.Context, p Params) (*Result, error) {
 		policy.QuoteVerification = qv
 	}
 	policy.AllowedPlatformIDs = p.AllowedPlatformIDs
+	withImages(policy, p.DevImages)
 
 	info, verr := client.VerifyCertificate(policy)
+	if verr == nil {
+		verr = checkImageProfile(info.CustomOids, false, p.DevImages)
+	}
 	if verr == nil {
 		verr = expectMeasurement(expect, tee, info)
 	} else {

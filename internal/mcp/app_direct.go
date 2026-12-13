@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/Privasys/cli/internal/apptarget"
+	"github.com/Privasys/cli/internal/config"
 	"github.com/Privasys/cli/internal/ratls"
 )
 
@@ -67,7 +68,8 @@ func callAppDirect(ctx context.Context, d Deps, appID, fn string, body interface
 		// The quote is always verified with the attestation server before
 		// the owner's token is sent.
 		AttServerURL: attServerURL, AttServerTok: attServerToken(ctx, d),
-		Pin: pin,
+		DevImages: config.IsTestEndpoint(d.Endpoint),
+		Pin:       pin,
 	}, &buf)
 	if err != nil {
 		return nil, err

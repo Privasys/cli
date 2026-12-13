@@ -169,11 +169,21 @@ func (m Measurement) valid() error {
 
 // policy is a verification policy for exactly this measurement, the quote
 // verified by the attestation server of qv. AllowDebugImages stays false: a
-// non-production image is refused.
+// non-production image is refused unless the call names the test platform
+// (withImages).
 func (m Measurement) policy(qv rc.QuoteVerification, oids ...rc.ExpectedOid) *rc.VerificationPolicy {
 	return &rc.VerificationPolicy{
 		TEE: m.TEE, MRENCLAVE: m.MRENCLAVE, MRTD: m.MRTD, RTMR1: m.RTMR1, RTMR2: m.RTMR2, Measurement: m.SNP,
 		QuoteVerification: qv,
 		ExpectedOids:      oids,
 	}
+}
+
+// withImages lets a non-production image profile past the verifier for a
+// call to the test platform (dev true); checkImageProfile then accepts
+// "dev" alone. It never admits a debug enclave or TD: the verifier refuses
+// those whatever the flag says.
+func withImages(pol *rc.VerificationPolicy, dev bool) *rc.VerificationPolicy {
+	pol.AllowDebugImages = dev
+	return pol
 }

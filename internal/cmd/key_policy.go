@@ -15,6 +15,7 @@ import (
 
 	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/auth"
+	"github.com/Privasys/cli/internal/config"
 	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/ratls"
 	"github.com/Privasys/cli/internal/secrets"
@@ -155,7 +156,7 @@ func runningRuntime(cmd *cobra.Command, env *Env, client *api.Client, enclaveID,
 	ctx := cmd.Context()
 	attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
 	res, err := ratls.Verify(ctx, ratls.Params{Host: host, ServerName: host, Challenge: ratls.NewNonce(),
-		AttServerURL: defaultAttServer, AttServerTok: attTok})
+		AttServerURL: defaultAttServer, AttServerTok: attTok, DevImages: config.IsTestEndpoint(env.Cfg.Endpoint)})
 	if err != nil {
 		return secrets.Runtime{}, nil, fmt.Errorf("attest %s: %w", host, err)
 	}

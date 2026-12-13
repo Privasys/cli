@@ -13,6 +13,7 @@ import (
 	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/apptarget"
 	"github.com/Privasys/cli/internal/auth"
+	"github.com/Privasys/cli/internal/config"
 	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/ratls"
 )
@@ -79,8 +80,9 @@ func callAppDirect(ctx context.Context, env *Env, client *api.Client, appID, fn 
 		// The quote is always verified with the attestation server before
 		// the owner's token is sent.
 		AttServerURL: defaultAttServer, AttServerTok: attTok,
-		Pin:  pin,
-		Warn: func(s string) { fmt.Fprintf(os.Stderr, "warning: %s: %s\n", appName, s) },
+		DevImages: config.IsTestEndpoint(env.Cfg.Endpoint),
+		Pin:       pin,
+		Warn:      func(s string) { fmt.Fprintf(os.Stderr, "warning: %s: %s\n", appName, s) },
 	}, &buf)
 	if err != nil {
 		return nil, err

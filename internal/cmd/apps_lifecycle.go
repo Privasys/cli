@@ -19,6 +19,7 @@ import (
 	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/apptarget"
 	"github.com/Privasys/cli/internal/auth"
+	"github.com/Privasys/cli/internal/config"
 	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/ratls"
 	"github.com/Privasys/cli/internal/secrets"
@@ -2366,7 +2367,8 @@ sent.
 				Host: serverName, ServerName: serverName, AppName: appName, AppType: aType,
 				Function: args[1], Path: path, Method: httpMethod, Body: body, AppToken: appTok, Headers: extra,
 				Challenge: nonce, AttServerURL: attURL, AttServerTok: attTok, Pin: pin,
-				Warn: func(s string) { fmt.Fprintf(os.Stderr, "warning: %s: %s\n", appName, s) },
+				DevImages: config.IsTestEndpoint(env.Cfg.Endpoint),
+				Warn:      func(s string) { fmt.Fprintf(os.Stderr, "warning: %s: %s\n", appName, s) },
 			}, out)
 			done()
 			if err != nil {
