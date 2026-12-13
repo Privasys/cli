@@ -94,3 +94,14 @@ func TestVerifyChecksum(t *testing.T) {
 		t.Error("verifyChecksum: missing entry must fail")
 	}
 }
+
+// The scoop updater runs in Windows PowerShell without the parent's
+// PSModulePath (PowerShell 7's breaks Get-FileHash there), whatever its case,
+// and keeps everything else.
+func TestWithoutPSModulePath(t *testing.T) {
+	got := withoutPSModulePath([]string{"PATH=C:\\x", "PSModulePath=C:\\pwsh\\Modules", "psmodulepath=y", "PSModulePathX=keep", "A=PSModulePath=z"})
+	want := []string{"PATH=C:\\x", "PSModulePathX=keep", "A=PSModulePath=z"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

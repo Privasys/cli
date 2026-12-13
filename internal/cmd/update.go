@@ -194,6 +194,7 @@ func spawnDetachedScoopUpdate(w io.Writer) error {
 	// `start` launches an independent console window that survives this process.
 	c := exec.Command("cmd", "/c", "start", "privasys update", "powershell",
 		"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps)
+	c.Env = withoutPSModulePath(os.Environ())
 	if err := c.Start(); err != nil {
 		fmt.Fprintf(w, "Installed via scoop. Close running privasys processes, then run: scoop update; scoop update privasys\n")
 		return nil
@@ -202,6 +203,24 @@ func spawnDetachedScoopUpdate(w io.Writer) error {
 	fmt.Fprintf(w, "opened in a new window; it runs once this process (and any other privasys\n")
 	fmt.Fprintf(w, "instances, such as MCP servers) exit.\n")
 	return nil
+}
+
+// withoutPSModulePath is env minus PSModulePath. The updater runs in Windows
+// PowerShell 5.1, but `privasys update` is often started from PowerShell 7,
+// whose PSModulePath names its own module folders first. Inherited, it makes
+// Windows PowerShell load PowerShell 7's Microsoft.PowerShell.Utility, which
+// it cannot, so Get-FileHash is missing and scoop's hash check of the
+// download fails. Without the variable, Windows PowerShell builds its own
+// default module path.
+func withoutPSModulePath(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); strings.EqualFold(k, "PSModulePath") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // runTool executes a package manager inheriting the terminal.
