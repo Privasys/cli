@@ -2227,7 +2227,7 @@ only to the registry you approve: you are asked, or name it with --image-host.`,
 func newAppsCallCmd() *cobra.Command {
 	var data, host, token, path, method, attServer, appAuth string
 	var headers []string
-	var noChallenge, doAttest bool
+	var noChallenge, doAttest, tokenStdin bool
 	cmd := &cobra.Command{
 		Use:         "call <app> <function>",
 		Annotations: rawOutput,
@@ -2248,6 +2248,9 @@ sent.
   --host    enclave gateway FQDN (default: resolved from the app)
   --token   token to present to the app (default: none, or your access token
             where the runtime verifies it, see above)
+  --token-stdin  read that token from stdin instead, so it is not on the
+            command line, where other processes and shell history can see it:
+            privasys auth print-access-token | privasys apps call ... --token-stdin
   --auth    the caller's own credential for an app that asks for one:
             "app" presents a token issued for this app itself (audience
             app:<app id>), "api-key" presents the key in
@@ -2263,6 +2266,9 @@ sent.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
 			if err != nil {
+				return err
+			}
+			if token, err = appTokenFlags(token, tokenStdin, data, os.Stdin, os.Stderr); err != nil {
 				return err
 			}
 			ctx := cmd.Context()
@@ -2384,6 +2390,7 @@ sent.
 	cmd.Flags().StringVar(&data, "data", "", "JSON request body, or @file to read from a file")
 	cmd.Flags().StringVar(&host, "host", "", "enclave gateway FQDN (default: resolved from the app)")
 	cmd.Flags().StringVar(&token, "token", "", "token to present to the app (default: none, or your access token where the runtime verifies it)")
+	cmd.Flags().BoolVar(&tokenStdin, "token-stdin", false, "read the token to present from stdin, keeping it off the command line")
 	cmd.Flags().StringVar(&appAuth, "auth", "", "present the caller's own credential: app (a token for this app) or api-key (from PRIVASYS_APP_API_KEY)")
 	cmd.Flags().StringVar(&path, "path", "", "container endpoint path (default: /<function>)")
 	cmd.Flags().StringVar(&method, "method", "", "container HTTP method: GET, HEAD, POST, PUT, PATCH or DELETE (default POST)")

@@ -127,12 +127,34 @@ func Call(ctx context.Context, p CallParams, out io.Writer) (int, error) {
 }
 
 // ConfigureEndpoint is the configure endpoint a container app declares in its
-// manifest (container_mcp.configure.endpoint), or "" when it declares none.
+// manifest, or "" when it declares none. It is found the way the control
+// plane finds the endpoint it arms in the runtime (configAPIFromManifest),
+// so the CLI and the runtime agree on which route is configure: the
+// container_mcp.configure section's endpoint; else the endpoint of the first
+// tool tagged role "config"; else the path of a container_mcp.config_api
+// block.
 func ConfigureEndpoint(app map[string]interface{}) string {
 	mcp, _ := app["container_mcp"].(map[string]interface{})
-	cfg, _ := mcp["configure"].(map[string]interface{})
-	ep, _ := cfg["endpoint"].(string)
-	return ep
+	if cfg, ok := mcp["configure"].(map[string]interface{}); ok {
+		if ep, _ := cfg["endpoint"].(string); ep != "" {
+			return ep
+		}
+	}
+	tools, _ := mcp["tools"].([]interface{})
+	for _, t := range tools {
+		tm, _ := t.(map[string]interface{})
+		if role, _ := tm["role"].(string); role == "config" {
+			if ep, _ := tm["endpoint"].(string); ep != "" {
+				return ep
+			}
+		}
+	}
+	if api, ok := mcp["config_api"].(map[string]interface{}); ok {
+		if p, _ := api["path"].(string); p != "" {
+			return p
+		}
+	}
+	return ""
 }
 
 // IsConfigureEndpoint reports whether path is the configure endpoint the app
