@@ -796,14 +796,15 @@ func (s *Server) registerTools() {
 		},
 		{
 			Name:        "apps_owners_list",
-			Description: "List who can access an app (its owners).",
+			Description: "List who can access an app (its owners). Each owner has fingerprint_short: show a person that, not the sub, to tell accounts apart.",
 			Schema:      obj(map[string]interface{}{"app_id": strProp("the app id")}, "app_id"),
 			Handler: func(ctx context.Context, d Deps, args map[string]interface{}) (interface{}, error) {
 				appID, err := requireStr(args, "app_id")
 				if err != nil {
 					return nil, err
 				}
-				return d.Client.ListAppOwners(ctx, appID)
+				res, err := d.Client.ListAppOwners(ctx, appID)
+				return withFingerprints(ctx, d, appID, res, err)
 			},
 		},
 		{
@@ -831,7 +832,8 @@ func (s *Server) registerTools() {
 				if n := argStr(args, "name"); n != "" {
 					owner["name"] = n
 				}
-				return d.Client.AddAppOwner(ctx, appID, owner)
+				res, err := d.Client.AddAppOwner(ctx, appID, owner)
+				return withFingerprints(ctx, d, appID, res, err)
 			},
 		},
 		{
@@ -850,7 +852,8 @@ func (s *Server) registerTools() {
 				if err != nil {
 					return nil, err
 				}
-				return d.Client.RemoveAppOwner(ctx, appID, sub)
+				res, err := d.Client.RemoveAppOwner(ctx, appID, sub)
+				return withFingerprints(ctx, d, appID, res, err)
 			},
 		},
 		{

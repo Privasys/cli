@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/output"
 )
 
@@ -209,7 +210,7 @@ func newAppsOwnersCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return output.Emit(env.Format, res, func() output.Table { return ownersTable(res) })
+				return output.Emit(env.Format, res, func() output.Table { return ownersTable(res, ownerFingerprints(cmd, env, appID, res)) })
 			},
 		},
 		newAppsOwnersAddCmd(),
@@ -235,7 +236,7 @@ func newAppsOwnersCmd() *cobra.Command {
 					return err
 				}
 				fmt.Fprintln(cmd.ErrOrStderr(), "Removed.")
-				return output.Emit(env.Format, res, func() output.Table { return ownersTable(res) })
+				return output.Emit(env.Format, res, func() output.Table { return ownersTable(res, ownerFingerprints(cmd, env, appID, res)) })
 			},
 		},
 	)
@@ -268,7 +269,7 @@ func newAppsOwnersAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.Emit(env.Format, res, func() output.Table { return ownersTable(res) })
+			return output.Emit(env.Format, res, func() output.Table { return ownersTable(res, ownerFingerprints(cmd, env, appID, res)) })
 		},
 	}
 	cmd.Flags().StringVar(&email, "email", "", "member email")
@@ -276,7 +277,41 @@ func newAppsOwnersAddCmd() *cobra.Command {
 	return cmd
 }
 
-func ownersTable(res map[string]interface{}) output.Table {
+// ownerSubs lists the subjects of an owners answer.
+func ownerSubs(res map[string]interface{}) []string {
+	var subs []string
+	if os, ok := res["owners"].([]interface{}); ok {
+		for _, o := range os {
+			if om, ok := o.(map[string]interface{}); ok {
+				subs = append(subs, output.Str(om, "sub"))
+			}
+		}
+	}
+	return subs
+}
+
+// ownerFingerprints asks privasys.id for the owners' fingerprints in the
+// app's team, the value a person compares accounts by, as the Wallet shows
+// it. Nil, with a note, when they cannot be had:
+// the table then shows subjects as before.
+func ownerFingerprints(cmd *cobra.Command, env *Env, appID string, res map[string]interface{}) map[string]string {
+	tok, err := auth.AccessToken(cmd.Context(), env.Cfg.Issuer)
+	if err == nil {
+		var fps map[string]string
+		if fps, err = auth.TeamFingerprints(cmd.Context(), env.Cfg.Issuer, tok, appID, ownerSubs(res)); err == nil {
+			return fps
+		}
+	}
+	if !env.Quiet {
+		fmt.Fprintf(cmd.ErrOrStderr(), "note: fingerprints unavailable (%s); showing account ids\n", output.Clean(err.Error()))
+	}
+	return nil
+}
+
+// ownersTable lists an app's owners. With fps, each owner is shown by the
+// fingerprint privasys.id gives for the app's team, not by account id;
+// JSON output keeps the ids.
+func ownersTable(res map[string]interface{}, fps map[string]string) output.Table {
 	rows := [][]string{}
 	if os, ok := res["owners"].([]interface{}); ok {
 		for _, o := range os {
@@ -284,8 +319,18 @@ func ownersTable(res map[string]interface{}) output.Table {
 			if !ok {
 				continue
 			}
-			rows = append(rows, []string{output.Str(om, "name"), output.Str(om, "email"), output.Ago(output.Str(om, "added_at")), output.Str(om, "sub")})
+			who := output.Str(om, "sub")
+			if fps != nil {
+				who = fps[who]
+				if who == "" {
+					who = "(not on the app's team)"
+				}
+			}
+			rows = append(rows, []string{output.Str(om, "name"), output.Str(om, "email"), output.Ago(output.Str(om, "added_at")), who})
 		}
+	}
+	if fps != nil {
+		return output.Table{Headers: []string{"NAME", "EMAIL", "ADDED", "FINGERPRINT"}, Rows: rows}
 	}
 	return output.Table{Headers: []string{"NAME", "EMAIL", "ADDED", "SUBJECT"}, Rows: rows}
 }
