@@ -1574,6 +1574,13 @@ func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, 
 	attTok, _ := auth.AccessTokenForAudience(ctx, env.Cfg.Issuer, "attestation-server")
 	target := secrets.KeyTarget{Handle: tgt.Handle, Endpoints: tgt.Endpoints,
 		MRENCLAVE: tgt.MRENCLAVE, AttServer: tgt.AttestationServer, AttToken: attTok, Bearer: vaultTok}
+	// A promote that stopped part way leaves one vault a version behind;
+	// approving anything is refused until it catches up, so it is finished
+	// first, on that vault only (splitPromote).
+	splitDir := &api.VaultDirectory{Endpoints: tgt.Endpoints, MRENCLAVE: tgt.MRENCLAVE, AttestationServer: tgt.AttestationServer, OIDCAudience: tgt.OIDCAudience}
+	if res, handled, serr := splitPromote(cmd, env, splitDir, audience, vaultTok, attTok, tgt.Handle, pendingID); handled {
+		return res, serr
+	}
 	binding, ids, _, err := secrets.KeyApproval(ctx, target, vault.OpPromoteProfile)
 	if err != nil {
 		if !tgt.RequireStepUp {
