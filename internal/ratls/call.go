@@ -34,7 +34,16 @@ type CallParams struct {
 	// Pin is required: the host's recorded measurements, the app id and the
 	// running version's code hash the serving leaf must carry (PinFor).
 	Pin *AppPin
+	// Warn, when set, is told about the verified app before the request is
+	// sent: today, that its certificate says it is a development build
+	// (OID 5.4.11). The call goes ahead; a development build may run on any
+	// platform.
+	Warn func(string)
 }
+
+// DevBuildWarning is what a direct call says of an app whose certificate
+// carries OID 5.4.11.
+const DevBuildWarning = "this app says it is a development build (OID 5.4.11): not production"
 
 // ErrNoQuoteVerification refuses a call that could not verify the enclave's
 // quote with the attestation server: the request carries the caller's token,
@@ -63,6 +72,9 @@ func Call(ctx context.Context, p CallParams, out io.Writer) (int, error) {
 		return 0, err
 	}
 	defer client.Close()
+	if p.Warn != nil && DevBuild(client.InspectCert().CustomOids) {
+		p.Warn(DevBuildWarning)
+	}
 
 	if p.AppType == "container" {
 		path := p.Path

@@ -2366,6 +2366,7 @@ sent.
 				Host: serverName, ServerName: serverName, AppName: appName, AppType: aType,
 				Function: args[1], Path: path, Method: httpMethod, Body: body, AppToken: appTok, Headers: extra,
 				Challenge: nonce, AttServerURL: attURL, AttServerTok: attTok, Pin: pin,
+				Warn: func(s string) { fmt.Fprintf(os.Stderr, "warning: %s: %s\n", appName, s) },
 			}, out)
 			done()
 			if err != nil {

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/apptarget"
@@ -78,7 +79,8 @@ func callAppDirect(ctx context.Context, env *Env, client *api.Client, appID, fn 
 		// The quote is always verified with the attestation server before
 		// the owner's token is sent.
 		AttServerURL: defaultAttServer, AttServerTok: attTok,
-		Pin: pin,
+		Pin:  pin,
+		Warn: func(s string) { fmt.Fprintf(os.Stderr, "warning: %s: %s\n", appName, s) },
 	}, &buf)
 	if err != nil {
 		return nil, err

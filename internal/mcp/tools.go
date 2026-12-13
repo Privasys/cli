@@ -1152,15 +1152,22 @@ func (s *Server) registerTools() {
 					}
 				}
 				var buf bytes.Buffer
+				var warning string
 				status, err := ratls.Call(ctx, ratls.CallParams{
 					Host: host, ServerName: host, AppName: name, AppType: aType,
 					Function: fn, Path: path, Method: method, Body: body, AppToken: appTok, Headers: headers,
 					Challenge: ratls.NewNonce(), AttServerURL: attURL, AttServerTok: attTok, Pin: pin,
+					Warn: func(s string) { warning = s },
 				}, &buf)
 				if err != nil {
 					return nil, err
 				}
-				return map[string]interface{}{"status": status, "body": buf.String()}, nil
+				res := map[string]interface{}{"status": status, "body": buf.String()}
+				if warning != "" {
+					res["dev_build"] = true
+					res["warning"] = warning
+				}
+				return res, nil
 			},
 		},
 		{

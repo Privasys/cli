@@ -184,6 +184,9 @@ func directTable(r *ratls.Result) output.Table {
 	if r.KeyExportable != "" {
 		rows = append(rows, []string{"key exportable", r.KeyExportable})
 	}
+	if r.DevBuild {
+		rows = append(rows, []string{"build", "development (OID 5.4.11): never pin, not production"})
+	}
 	if r.PlatformID != "" {
 		platform := r.PlatformID
 		if r.PlatformInstanceID != "" && r.PPID != "" {

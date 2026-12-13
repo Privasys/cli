@@ -49,6 +49,10 @@ type Result struct {
 	// KeyExportable is OID 6.2 read strictly: "exportable", "not exportable"
 	// or "unknown" (absent, repeated, or not one of the two DER booleans).
 	// Set only when the certificate names a workload key (6.1) or has 6.2.
+	// DevBuild is true when the certificate carries OID 5.4.11 (Development
+	// Build), with any value: the app says this build is not production. It
+	// is the app's own statement, so its absence proves nothing.
+	DevBuild      bool     `json:"dev_build,omitempty"`
 	KeyExportable string   `json:"key_exportable,omitempty"`
 	QuoteStatus   string   `json:"quote_status,omitempty"`
 	TcbDate       string   `json:"tcb_date,omitempty"`
@@ -257,6 +261,7 @@ func fill(res *Result, info rc.CertInfo) {
 		res.CustomOIDs = append(res.CustomOIDs, OID{OID: o.OID, Label: o.Label, ValueHex: hex.EncodeToString(o.Value)})
 	}
 	res.KeyExportable = keyExportable(info.CustomOids)
+	res.DevBuild = DevBuild(info.CustomOids)
 	if info.QuoteVerification != nil {
 		res.QuoteStatus = string(info.QuoteVerification.Status)
 		res.TcbDate = info.QuoteVerification.TcbDate
@@ -281,6 +286,18 @@ func fill(res *Result, info rc.CertInfo) {
 
 // keyExportable reads OID 6.2 with the SDK's strict reader. Unknown is never
 // "not exportable". Empty when the certificate names no workload key.
+// DevBuild reports whether the certificate carries OID 5.4.11 (Development
+// Build), whatever its value: the build is not production and is never to be
+// pinned or treated as production. Its absence proves nothing.
+func DevBuild(exts []rc.OidExtension) bool {
+	for _, e := range exts {
+		if e.OID == rc.OidWorkloadDevBuild {
+			return true
+		}
+	}
+	return false
+}
+
 func keyExportable(exts []rc.OidExtension) string {
 	for _, e := range exts {
 		if e.OID == rc.OidWorkloadKeySource || e.OID == rc.OidWorkloadKeyExportable {

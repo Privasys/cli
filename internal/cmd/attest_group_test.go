@@ -26,3 +26,22 @@ func TestAttestShowsTheKeyExchangeGroup(t *testing.T) {
 		t.Fatalf("a row without a group: %q", got)
 	}
 }
+
+// attest says when the app declares a development build (OID 5.4.11), and
+// says nothing about the build otherwise.
+func TestAttestShowsADevelopmentBuild(t *testing.T) {
+	row := func(r *ratls.Result) string {
+		for _, row := range directTable(r).Rows {
+			if row[0] == "build" {
+				return row[1]
+			}
+		}
+		return ""
+	}
+	if got := row(&ratls.Result{DevBuild: true}); got != "development (OID 5.4.11): never pin, not production" {
+		t.Fatalf("row %q", got)
+	}
+	if got := row(&ratls.Result{}); got != "" {
+		t.Fatalf("a build row without 5.4.11: %q", got)
+	}
+}
