@@ -40,7 +40,7 @@ keep a share, only your app's approved versions can reconstruct it, and the copy
 you keep lets you re-create it on new vaults after a disaster, or open your
 backups with stock kopia without Privasys at all.`,
 	}
-	c.AddCommand(newAppsKeyCreateCmd(), newAppsKeyRotateCmd(), newAppsKeyBackupPasswordCmd(), newAppsKeyDeleteOldCmd())
+	c.AddCommand(newAppsKeyCreateCmd(), newAppsKeyRotateCmd(), newAppsKeyBackupPasswordCmd(), newAppsKeyDeleteOldCmd(), newAppsKeyRetireReleaseCmd())
 	return c
 }
 
