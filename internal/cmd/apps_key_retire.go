@@ -27,7 +27,7 @@ func f5DeriveHandle(appID string) string {
 
 func newAppsKeyRetireReleaseCmd() *cobra.Command {
 	var handle, tee string
-	var yes bool
+	var yes, allTee bool
 	cmd := &cobra.Command{
 		Use:   "retire-release <app> --tee <index|profile-digest> [--key <handle>]",
 		Short: "Remove an older release of the app from an F5 key or anchor",
@@ -45,7 +45,12 @@ whose rules name an enclave by its index; the command refuses those before it
 asks you anything. It reports done only when every vault has removed the
 release. If some have not, it says which, and running it again with the same
 --tee finishes the job: until enough vaults have removed it, the old release
-can still use the key.`,
+can still use the key.
+
+With --all-tee-keys, the release, named by its profile digest, is removed from
+every one of the app's TEE keys (its F5 key and anchors) on one card. That runs
+only once every key holds the release the app runs on every vault, and never
+removes that release.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(tee) == "" {
@@ -63,6 +68,12 @@ can still use the key.`,
 			if err != nil {
 				return err
 			}
+			if allTee {
+				if handle != "" {
+					return errors.New("--all-tee-keys and --key name different keys; give one")
+				}
+				return retireTeeKeys(cmd, env, client, appID, tee, yes)
+			}
 			if handle == "" {
 				handle = f5DeriveHandle(appID)
 			}
@@ -72,6 +83,7 @@ can still use the key.`,
 	cmd.Flags().StringVar(&tee, "tee", "", "the release to remove: its index in the key's list, or its 64-hex profile digest")
 	cmd.Flags().StringVar(&handle, "key", "", "the key's handle (default: the app's F5 derivation key)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before asking for the approval")
+	cmd.Flags().BoolVar(&allTee, "all-tee-keys", false, "remove the release (named by its profile digest) from every one of the app's TEE keys, its F5 key and anchors, on one card")
 	return cmd
 }
 

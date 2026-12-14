@@ -32,7 +32,7 @@ import (
 func batchableV2(op vault.BindingOp) bool {
 	switch op {
 	case vault.BindCreate, vault.BindPromote, vault.BindUpdatePolicy, vault.BindReshare, vault.BindIssuerUpdate,
-		vault.BindDeleteAfter:
+		vault.BindDeleteAfter, vault.BindRetireTee:
 		return true
 	}
 	return false
@@ -106,6 +106,9 @@ func BeginBatchV2(ctx context.Context, issuer, bearer, label, audience string, e
 		}
 	}
 	if err := checkDeleteAfter(entries); err != nil {
+		return nil, err
+	}
+	if err := checkRetireBatch(entries); err != nil {
 		return nil, err
 	}
 	identities := []PinnedIdentity{}
@@ -246,4 +249,60 @@ func verifyBatchV2(label string, requested []ApprovalV2, answer []byte, now time
 		return nil, errors.New("the approval's challenge is not the batch id")
 	}
 	return out, nil
+}
+
+// checkRetireBatch keeps a batch holding a retire_tee to retire_tee and
+// update_policy_from entries, all of one app's keys (apps.privasys.org/<32 hex>/…),
+// as privasys.id and the wallet do: retiring a release is never approved
+// beside anything else.
+func checkRetireBatch(entries []ApprovalV2) error {
+	retire := false
+	for _, a := range entries {
+		if a.Operation == vault.BindRetireTee {
+			retire = true
+		}
+	}
+	if !retire {
+		return nil
+	}
+	app := ""
+	for _, a := range entries {
+		if a.Operation != vault.BindRetireTee && a.Operation != vault.BindUpdatePolicyFrom {
+			return fmt.Errorf("a retire_tee batch holds only retire_tee and update_policy_from entries, not a %s", a.Operation)
+		}
+		id := appOfHandle(a.Handle)
+		if id == "" {
+			return fmt.Errorf("%s is not an app's key", a.Handle)
+		}
+		if app != "" && id != app {
+			return errors.New("a retire_tee batch is for one app's keys")
+		}
+		app = id
+	}
+	return nil
+}
+
+// appOfHandle is the 32-hex app id of an app key's handle, or "".
+func appOfHandle(h string) string {
+	rest, ok := strings.CutPrefix(h, "apps.privasys.org/")
+	if !ok {
+		return ""
+	}
+	id, _, ok := strings.Cut(rest, "/")
+	if !ok || !isHex32(id) {
+		return ""
+	}
+	return id
+}
+
+func isHex32(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !(s[i] >= '0' && s[i] <= '9' || s[i] >= 'a' && s[i] <= 'f') {
+			return false
+		}
+	}
+	return true
 }
