@@ -1581,6 +1581,38 @@ func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, 
 	if res, handled, serr := splitPromote(cmd, env, splitDir, audience, vaultTok, attTok, tgt.Handle, pendingID); handled {
 		return res, serr
 	}
+	// The app's TEE keys (its F5 key and anchors) staged for this release are
+	// promoted on the same card as its data key (promoteWithTeeKeys).
+	// A TEE key is promoted only to exactly the profile staged on the data key
+	// for this release, read here before anything is promoted.
+	var teeOps []*approvalOp
+	var want vault.AttestationProfile
+	if held, perr := secrets.ReadMemberPending(ctx, splitDir, vaultTok, attTok, tgt.Handle, uint32(pendingID)); perr == nil {
+		var werr error
+		if want, werr = secrets.SameStagedProfile(held, uint32(pendingID)); werr != nil {
+			return nil, werr
+		}
+		if teeOps, err = teeKeyPromoteOps(cmd, env, client, appID, vid, splitDir, audience, attTok, want); err != nil {
+			return nil, err
+		}
+		if len(teeOps) > 0 {
+			showTeeKeyRelease(cmd.ErrOrStderr(), want, teeOps)
+		}
+	}
+	dataKey := func() (map[string]interface{}, error) {
+		return promoteDataKey(cmd, env, client, appID, vid, pendingID, tgt, audience, vaultTok, attTok, target)
+	}
+	if len(teeOps) > 0 {
+		return promoteWithTeeKeys(cmd, env, client, appID, vid, pendingID, tgt, audience, target, want, teeOps, dataKey)
+	}
+	return dataKey()
+}
+
+// promoteDataKey promotes the app's data key alone, with whatever approval
+// its policy asks for.
+func promoteDataKey(cmd *cobra.Command, env *Env, client *api.Client, appID, vid string, pendingID int,
+	tgt *api.VaultExportTarget, audience, vaultTok, attTok string, target secrets.KeyTarget) (map[string]interface{}, error) {
+	ctx := cmd.Context()
 	binding, ids, _, err := secrets.KeyApproval(ctx, target, vault.OpPromoteProfile)
 	if err != nil {
 		if !tgt.RequireStepUp {
