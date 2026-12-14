@@ -1064,7 +1064,7 @@ func (s *Server) registerTools() {
 		},
 		{
 			Name:        "apps_call",
-			Description: "Call an app function directly over RA-TLS (verifies the enclave first; control plane is not in the data path). 'data' is the JSON request body.",
+			Description: "Call an app function directly over RA-TLS (verifies the enclave first; control plane is not in the data path). 'data' is the JSON request body; for a container tool that takes files, give 'form' and 'files' instead and the body is multipart/form-data.",
 			Schema: obj(map[string]interface{}{
 				"app_id":   strProp("the app id"),
 				"function": strProp("the function name"),
@@ -1084,6 +1084,21 @@ func (s *Server) registerTools() {
 					"type":        "string",
 					"enum":        []string{"app", "api-key"},
 					"description": "for an app that checks the caller's own credential: \"app\" presents a token issued for this app itself (audience app:<app id>), \"api-key\" the key in the MCP server's PRIVASYS_APP_API_KEY. The platform token is then not sent. Omit it to keep the default",
+				},
+				"form": map[string]interface{}{
+					"type":                 "object",
+					"additionalProperties": map[string]interface{}{"type": "string"},
+					"description":          "multipart/form-data fields for a CONTAINER tool that takes files (its manifest declares x-privasys.content_type multipart/form-data), e.g. {\"model\":\"whisper\",\"language\":\"en\"}. With form or files the body is multipart/form-data, and data must be omitted",
+				},
+				"files": map[string]interface{}{
+					"type": "array",
+					"items": obj(map[string]interface{}{
+						"field":          strProp("the form field (default: the one property the tool marks \"format\": \"binary\", else \"file\")"),
+						"filename":       strProp("the file name sent with it"),
+						"content_type":   strProp("its media type (default: guessed from the file name)"),
+						"content_base64": strProp("the file's bytes, base64 (standard alphabet); the MCP server reads no local file"),
+					}, "filename", "content_base64"),
+					"description": "files sent as multipart/form-data parts, for a CONTAINER tool that takes them; at most 100 MiB in all",
 				},
 			}, "app_id", "function"),
 			Handler: func(ctx context.Context, d Deps, args map[string]interface{}) (interface{}, error) {
@@ -1121,6 +1136,7 @@ func (s *Server) registerTools() {
 						body, _ = json.Marshal(args["data"])
 					}
 				}
+				multipartType := ""
 				path, method := "", ""
 				reqMethod, _ := args["method"].(string)
 				if aType == "container" {
@@ -1130,6 +1146,15 @@ func (s *Server) registerTools() {
 					// generic call, whatever the method or body.
 					if ratls.IsConfigureEndpoint(app, path) {
 						return nil, fmt.Errorf("refusing the call: %s is the app's configure endpoint; use apps_configure", path)
+					}
+					if hasForm(args) {
+						if args["data"] != nil {
+							return nil, errors.New("data and form or files both give the body; give one")
+						}
+						fileFields, _ := ratls.MultipartTool(app, path)
+						if body, multipartType, err = formBody(args, fileFields); err != nil {
+							return nil, err
+						}
 					}
 					if method, err = ratls.CallMethod(reqMethod, body, path, ratls.ConfigureEndpoint(app)); err != nil {
 						return nil, fmt.Errorf("refusing the call: %w", err)
@@ -1148,6 +1173,19 @@ func (s *Server) registerTools() {
 							headers[k] = []string{s}
 						}
 					}
+				}
+				if multipartType != "" {
+					if headers == nil {
+						headers = map[string][]string{}
+					}
+					for k := range headers {
+						if strings.EqualFold(k, "Content-Type") {
+							return nil, errors.New("a Content-Type header and form or files both set the content type; drop the header")
+						}
+					}
+					headers["Content-Type"] = []string{multipartType}
+				} else if hasForm(args) {
+					return nil, errors.New("form and files apply to container apps; a wasm app's function takes JSON")
 				}
 				// The platform token goes only to a route the runtime verifies
 				// it on; an app's own paths get none unless `auth` names one.

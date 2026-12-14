@@ -2234,6 +2234,7 @@ only to the registry you approve: you are asked, or name it with --image-host.`,
 func newAppsCallCmd() *cobra.Command {
 	var data, host, token, path, method, attServer, appAuth string
 	var headers []string
+	var formFields, formFiles []string
 	var noChallenge, doAttest, tokenStdin bool
 	cmd := &cobra.Command{
 		Use:         "call <app> <function>",
@@ -2268,6 +2269,15 @@ sent.
             configure endpoint without --data is refused unless --method is
             given: an empty POST there can reset the app's settings, so pass
             --method GET to read them.
+  --field   a multipart/form-data field, name=value (repeatable)
+  --file    a file sent as a multipart/form-data part, [field=]path
+            (repeatable). With either, the body is multipart/form-data
+            instead of JSON, for a container tool that takes files (an
+            OpenAI-style /v1/audio/transcriptions, say). The file field
+            defaults to the one the tool declares (a "format": "binary"
+            property), else "file":
+              privasys apps call cai transcribe --file audio.wav \
+                --field model=whisper --field language=en
   --no-challenge  skip the fresh-nonce challenge (deterministic verify)`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -2286,6 +2296,10 @@ sent.
 				if body, perr = parseJSONDataArg(data); perr != nil {
 					return perr
 				}
+			}
+			multipartBody := len(formFields)+len(formFiles) > 0
+			if multipartBody && data != "" {
+				return errors.New("--data and --field or --file both give the body; give one")
 			}
 
 			// Resolve app metadata (type/name/manifest) and the deployment
@@ -2312,6 +2326,16 @@ sent.
 			}
 			if path == "" && aType == "container" {
 				path = resolveContainerPath(app, args[1])
+			}
+			multipartType := ""
+			if multipartBody {
+				if aType != "container" {
+					return errors.New("--field and --file apply to container apps; a wasm app's function takes JSON")
+				}
+				fileFields, _ := ratls.MultipartTool(app, path)
+				if body, multipartType, err = buildFormBody(formFields, formFiles, fileFields); err != nil {
+					return err
+				}
 			}
 			// The method, checked before anything is sent: an empty POST to
 			// the app's configure endpoint is refused unless asked for.
@@ -2374,6 +2398,14 @@ sent.
 				}
 				extra[k] = append(extra[k], strings.TrimSpace(v))
 			}
+			if multipartType != "" {
+				for k := range extra {
+					if strings.EqualFold(k, "Content-Type") {
+						return errors.New("--header Content-Type and --field or --file both set the content type; drop the header")
+					}
+				}
+				extra["Content-Type"] = []string{multipartType}
+			}
 
 			out, done := output.ForTerminal(os.Stdout)
 			status, err := ratls.Call(ctx, ratls.CallParams{
@@ -2402,6 +2434,8 @@ sent.
 	cmd.Flags().StringVar(&path, "path", "", "container endpoint path (default: /<function>)")
 	cmd.Flags().StringVar(&method, "method", "", "container HTTP method: GET, HEAD, POST, PUT, PATCH or DELETE (default POST)")
 	cmd.Flags().StringArrayVar(&headers, "header", nil, "extra request header \"Name: value\" for a container call (repeatable)")
+	cmd.Flags().StringArrayVar(&formFields, "field", nil, "a multipart/form-data field name=value for a container call (repeatable; with --file, instead of --data)")
+	cmd.Flags().StringArrayVar(&formFiles, "file", nil, "a file to send as a multipart/form-data part: [field=]path (repeatable; the field defaults to the one the tool declares, else \"file\")")
 	// --attest is kept so existing scripts still run; the verification it
 	// asked for is now always on.
 	cmd.Flags().BoolVar(&doAttest, "attest", false, "no effect: the quote is always verified with the attestation server")
