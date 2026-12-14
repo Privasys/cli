@@ -102,6 +102,9 @@ type DestroyedCheck struct {
 	Audience string
 	Verify   TokenVerifier
 	Now      time.Time
+	// Retired says the group is deprecated and not active: it is being taken
+	// apart, so a mark may name lost members among those it keeps.
+	Retired bool
 }
 
 // DestroyedBinding is the approval text a mark's token binds (wire formats
@@ -198,7 +201,7 @@ func verifyDestroyedMark(m DestroyedMark, c DestroyedCheck) (DestroyedMember, bo
 		return DestroyedMember{}, false, errors.New("it carries no stated_at")
 	case st.GroupID == "" || st.MemberID == "" || st.Evidence == "":
 		return DestroyedMember{}, false, errors.New("it names no group, member or evidence")
-	case strings.TrimSpace(st.MemberName) == "" || len(st.Remaining) == 0:
+	case strings.TrimSpace(st.MemberName) == "" || (len(st.Remaining) == 0 && !c.Retired):
 		return DestroyedMember{}, false, errors.New("it names no member name or no remaining members")
 	case c.GroupID == "" || st.GroupID != c.GroupID:
 		return DestroyedMember{}, false, fmt.Errorf("it is about the group %s, not this one", st.GroupID)
@@ -225,7 +228,7 @@ func verifyDestroyedMark(m DestroyedMark, c DestroyedCheck) (DestroyedMember, bo
 			return DestroyedMember{}, false, errors.New("it names a remaining member without a name or address")
 		case !c.Members[rep] || rep == ep || seen[rep]:
 			return DestroyedMember{}, false, fmt.Errorf("it names %s as remaining, which is not another member of this group", r.Endpoint)
-		case repLost:
+		case repLost && !c.Retired:
 			return DestroyedMember{}, false, fmt.Errorf("it names %s as remaining, which is marked lost", r.Endpoint)
 		}
 		seen[rep] = true

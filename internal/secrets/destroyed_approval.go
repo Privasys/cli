@@ -24,6 +24,9 @@ type DraftDestroyed struct {
 	Evidence string
 	Withdraw bool // a withdrawal of an earlier mark, rather than a mark
 	Now      time.Time
+	// Destroyed are the group's members (NormEndpoint form) the owner's
+	// verified marks already state destroyed. Read only for a retired group.
+	Destroyed map[string]bool
 }
 
 // DraftDestroyedStatement builds a statement's exact bytes from the group as
@@ -50,7 +53,24 @@ func DraftDestroyedStatement(d *api.VaultDirectory, in DraftDestroyed) ([]byte, 
 	if evidence == "" || strings.ContainsAny(evidence, "\r\n") {
 		return nil, errors.New("the evidence must be one non-empty line")
 	}
-	if len(d.Members) == 0 {
+	// A group still in use keeps its live members, and must have one. A
+	// retired group (deprecated, not active) is being taken apart: what it
+	// keeps is every member not yet stated destroyed, lost or not, other than
+	// this one, and that may be none.
+	keep := d.Members
+	if d.Retired() {
+		keep = nil
+		for _, m := range append(append([]api.VaultMember(nil), d.Members...), d.Lost...) {
+			n, err := NormEndpoint(m.Endpoint)
+			if err != nil {
+				return nil, err
+			}
+			if n == ep || in.Destroyed[n] {
+				continue
+			}
+			keep = append(keep, m)
+		}
+	} else if len(d.Members) == 0 {
 		return nil, fmt.Errorf("%s has no member left that is not lost", d.Name)
 	}
 	name := func(m api.VaultMember) string {
@@ -66,7 +86,8 @@ func DraftDestroyedStatement(d *api.VaultDirectory, in DraftDestroyed) ([]byte, 
 	if in.Withdraw {
 		st.Type = withdrawnType
 	}
-	for _, m := range d.Members {
+	st.Remaining = make([]remainingMember, 0, len(keep))
+	for _, m := range keep {
 		st.Remaining = append(st.Remaining, remainingMember{Name: name(m), Endpoint: m.Endpoint})
 	}
 	return json.Marshal(st)
@@ -156,4 +177,11 @@ func checkDestroyedAnswer(st destroyedStatement, handle, target string, answer [
 		return got, "", errors.New("the vault_op does not match the statement")
 	}
 	return got, vaultOp, nil
+}
+
+// StatementKeepsNone reports whether a drafted statement names no remaining
+// member.
+func StatementKeepsNone(statement []byte) bool {
+	var st destroyedStatement
+	return json.Unmarshal(statement, &st) == nil && len(st.Remaining) == 0
 }

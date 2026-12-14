@@ -68,24 +68,51 @@ lost can be named, and one that still answers as a vault is refused.
 					return fmt.Errorf("%s answers as vault member %s: a destroyed member does not answer, so it is not stated destroyed", endpoint, ids[0].MemberID())
 				}
 			}
+			bearer, err := auth.AccessToken(ctx, env.Cfg.Issuer)
+			if err != nil {
+				return err
+			}
+			audience := env.Cfg.PlatformAudience()
+			// A retired group's statement keeps every member not yet stated
+			// destroyed: those your own verified marks name are left out.
+			destroyed := map[string]bool{}
+			if d.Retired() && len(d.DestroyedMarks) > 0 {
+				ks, err := idphttp.FetchKeySet(ctx, env.Cfg.Issuer)
+				if err != nil {
+					return err
+				}
+				claims, err := ks.VerifySigned(bearer)
+				if err != nil {
+					return fmt.Errorf("your sign-in token: %w", err)
+				}
+				sub, _ := claims["sub"].(string)
+				marks := make([]secrets.DestroyedMark, 0, len(d.DestroyedMarks))
+				for _, m := range d.DestroyedMarks {
+					marks = append(marks, secrets.DestroyedMark{Statement: m.Statement, ApprovalToken: m.ApprovalToken})
+				}
+				counted, _ := secrets.VerifyDestroyedMarks(marks, ownDestroyedCheck(ks, d, env.Cfg.Issuer, audience, sub))
+				for ep := range counted {
+					destroyed[ep] = true
+				}
+			}
 			statement, err := secrets.DraftDestroyedStatement(d, secrets.DraftDestroyed{
-				Endpoint: endpoint, Evidence: evidence, Withdraw: withdraw, Now: time.Now(),
+				Endpoint: endpoint, Evidence: evidence, Withdraw: withdraw, Now: time.Now(), Destroyed: destroyed,
 			})
 			if err != nil {
 				return err
 			}
 			fmt.Fprintf(errOut, "Statement to approve:\n%s\n", output.Cell(string(statement)))
 
-			bearer, err := auth.AccessToken(ctx, env.Cfg.Issuer)
-			if err != nil {
-				return err
-			}
 			what := "destroyed with its host"
 			if withdraw {
 				what = "withdraw the statement that it was destroyed"
 			}
-			actx := map[string]string{"summary": "Vault member " + endpoint + ": " + what, "group": d.Name}
-			audience := env.Cfg.PlatformAudience()
+			summary := "Vault member " + endpoint + ": " + what
+			if d.Retired() && !withdraw && secrets.StatementKeepsNone(statement) {
+				fmt.Fprintf(errOut, "No member of %s remains: it is retired, and every other member is already stated destroyed.\n", d.Name)
+				summary += "; no member of this group remains"
+			}
+			actx := map[string]string{"summary": summary, "group": d.Name}
 			token, err := secrets.RequestDestroyedApproval(ctx, env.Cfg.Issuer, bearer, audience, statement, actx, secrets.OpenBrowser, errOut)
 			if err != nil {
 				return fmt.Errorf("approval: %w", err)
@@ -146,8 +173,21 @@ func checkOwnMark(ks *idphttp.KeySet, d *api.VaultDirectory, m api.DestroyedMark
 		return err
 	}
 	sub, _ := claims["sub"].(string)
+	counted, refused := secrets.VerifyDestroyedMarks([]secrets.DestroyedMark{{Statement: m.Statement, ApprovalToken: m.ApprovalToken}}, ownDestroyedCheck(ks, d, issuer, audience, sub))
+	if len(refused) > 0 {
+		return errors.New(refused[0])
+	}
+	if !withdraw && len(counted) != 1 {
+		return errors.New("it does not count")
+	}
+	return nil
+}
+
+// ownDestroyedCheck is the check a count applies to marks on group d, with sub
+// as the owner.
+func ownDestroyedCheck(ks *idphttp.KeySet, d *api.VaultDirectory, issuer, audience, sub string) secrets.DestroyedCheck {
 	c := secrets.DestroyedCheck{GroupID: d.ID, Members: map[string]bool{}, Lost: map[string]time.Time{},
-		OwnerIssuer: issuer, OwnerSub: sub, Audience: audience, Verify: ks.VerifySigned, Now: time.Now()}
+		OwnerIssuer: issuer, OwnerSub: sub, Audience: audience, Verify: ks.VerifySigned, Now: time.Now(), Retired: d.Retired()}
 	for _, x := range d.Members {
 		if n, err := secrets.NormEndpoint(x.Endpoint); err == nil {
 			c.Members[n] = true
@@ -159,12 +199,5 @@ func checkOwnMark(ks *idphttp.KeySet, d *api.VaultDirectory, m api.DestroyedMark
 			c.Lost[n] = x.LostAt
 		}
 	}
-	counted, refused := secrets.VerifyDestroyedMarks([]secrets.DestroyedMark{{Statement: m.Statement, ApprovalToken: m.ApprovalToken}}, c)
-	if len(refused) > 0 {
-		return errors.New(refused[0])
-	}
-	if !withdraw && len(counted) != 1 {
-		return errors.New("it does not count")
-	}
-	return nil
+	return c
 }

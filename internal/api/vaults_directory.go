@@ -40,7 +40,15 @@ type VaultDirectory struct {
 	// the group's lost members (destroyed with their host, or withdrawn).
 	// Unverified: only secrets.VerifyDestroyedMarks makes one count.
 	DestroyedMarks []DestroyedMark
+	// Active says the group is the platform's active one; Deprecated that it
+	// is draining (deprecated_at set). A group both deprecated and not active
+	// is being retired.
+	Active     bool
+	Deprecated bool
 }
+
+// Retired reports whether the group is deprecated and not active.
+func (d *VaultDirectory) Retired() bool { return d.Deprecated && !d.Active }
 
 // DestroyedMark is a statement's exact bytes and the step-up token approving
 // them, as the control plane carries it.
@@ -108,12 +116,14 @@ func (c *Client) vaultDirectory(ctx context.Context, constellationID string) (*V
 	}
 	var resp struct {
 		Constellation *struct {
-			ID                string `json:"id"`
-			Name              string `json:"name"`
-			Mrenclave         string `json:"mrenclave"`
-			AttestationServer string `json:"attestation_server"`
-			OIDCAudience      string `json:"oidc_audience"`
-			Threshold         *int   `json:"threshold"`
+			ID                string  `json:"id"`
+			Name              string  `json:"name"`
+			Mrenclave         string  `json:"mrenclave"`
+			AttestationServer string  `json:"attestation_server"`
+			OIDCAudience      string  `json:"oidc_audience"`
+			Threshold         *int    `json:"threshold"`
+			Active            bool    `json:"active"`
+			DeprecatedAt      *string `json:"deprecated_at"`
 		} `json:"constellation"`
 		Vaults []struct {
 			ID         string  `json:"id"`
@@ -139,6 +149,8 @@ func (c *Client) vaultDirectory(ctx context.Context, constellationID string) (*V
 		AttestationServer: resp.Constellation.AttestationServer,
 		OIDCAudience:      resp.Constellation.OIDCAudience,
 		Threshold:         defaultVaultThreshold,
+		Active:            resp.Constellation.Active,
+		Deprecated:        resp.Constellation.DeprecatedAt != nil && *resp.Constellation.DeprecatedAt != "",
 	}
 	if t := resp.Constellation.Threshold; t != nil && *t > 0 {
 		d.Threshold = *t
