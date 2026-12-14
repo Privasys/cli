@@ -64,6 +64,7 @@ func TestBuildMultipartRefusals(t *testing.T) {
 		"file field line break": {files: []FormFile{{Field: "f\n", Name: "a.wav", Data: []byte("x")}}},
 		"file name line break":  {files: []FormFile{{Field: "f", Name: "a\r\n.wav", Data: []byte("x")}}},
 		"content type break":    {files: []FormFile{{Field: "f", Name: "a", ContentType: "a/b\r\nX: y", Data: []byte("x")}}},
+		"content type NUL":      {files: []FormFile{{Field: "f", Name: "a", ContentType: "a/b\x00", Data: []byte("x")}}},
 		"too big":               {files: []FormFile{{Field: "f", Name: "a", Data: make([]byte, MaxMultipartBytes+1)}}},
 	}
 	for name, c := range cases {

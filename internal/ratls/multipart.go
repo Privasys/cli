@@ -79,8 +79,8 @@ func BuildMultipart(fields []FormField, files []FormFile) ([]byte, string, error
 		if ct == "" {
 			ct = "application/octet-stream"
 		}
-		if strings.ContainsAny(ct, "\r\n") {
-			return nil, "", errors.New("a file's content type holds a line break")
+		if strings.ContainsAny(ct, "\r\n\x00") {
+			return nil, "", errors.New("a file's content type holds a line break or a NUL")
 		}
 		total += len(f.Data)
 		if total > MaxMultipartBytes {
