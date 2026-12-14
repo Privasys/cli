@@ -73,6 +73,9 @@ type ApprovalV2 struct {
 	// Both empty for an issuer approval.
 	HolderID   string
 	HolderHead string
+	// Genesis is the attribute verifier's statement (av_genesis only), sent
+	// for the wallet to recompute the target from and show.
+	Genesis json.RawMessage
 }
 
 // deleteAfterDefaultTTL is privasys.id's lifetime for a delete_after that asks
@@ -89,6 +92,9 @@ const singleBeginTTL = 300
 // maxLeft is the longest an approval for a may have left when privasys.id
 // answers: what was asked for a delete_after, else the operation's limit.
 func (a ApprovalV2) maxLeft() int64 {
+	if a.Operation == BindAvGenesis && a.TTLSeconds != 0 {
+		return a.TTLSeconds
+	}
 	if a.Operation != vault.BindDeleteAfter {
 		return a.Operation.MaxTTLSeconds()
 	}
@@ -131,12 +137,19 @@ func (a ApprovalV2) check() error {
 		return err
 	}
 	if a.TTLSeconds != 0 {
-		if a.Operation != vault.BindDeleteAfter {
+		if a.Operation == BindAvGenesis {
+			if a.TTLSeconds < minApprovalLeftSeconds || a.TTLSeconds > singleBeginTTL {
+				return fmt.Errorf("an av_genesis lasts %d to %d s", minApprovalLeftSeconds, singleBeginTTL)
+			}
+		} else if a.Operation != vault.BindDeleteAfter {
 			return fmt.Errorf("only a delete_after chooses its lifetime, not a %s", a.Operation)
 		}
 		if a.TTLSeconds < minApprovalLeftSeconds || a.TTLSeconds > vault.DeleteAfterMaxTTLSeconds {
 			return fmt.Errorf("a delete_after lasts %d to %d s", minApprovalLeftSeconds, vault.DeleteAfterMaxTTLSeconds)
 		}
+	}
+	if (a.Operation == BindAvGenesis) != (len(a.Genesis) > 0) {
+		return errors.New("an av_genesis, and only it, carries the verifier's statement")
 	}
 	if a.SuccessorHandle != "" {
 		if a.Operation != vault.BindDeleteAfter {
@@ -177,7 +190,7 @@ func RequestApprovalV2(ctx context.Context, issuer, bearer string, a ApprovalV2,
 		return "", err
 	}
 	ttl := int64(singleBeginTTL)
-	if a.SuccessorHandle != "" && a.TTLSeconds != 0 {
+	if (a.SuccessorHandle != "" || a.Operation == BindAvGenesis) && a.TTLSeconds != 0 {
 		ttl = a.TTLSeconds
 	}
 	issuer = strings.TrimRight(issuer, "/")
@@ -206,6 +219,9 @@ func RequestApprovalV2(ctx context.Context, issuer, bearer string, a ApprovalV2,
 	}
 	if a.Audience != "" {
 		begin["audience"] = a.Audience
+	}
+	if len(a.Genesis) != 0 {
+		begin["genesis"] = a.Genesis
 	}
 	if a.HolderID != "" {
 		begin["holder_id"] = a.HolderID
@@ -291,7 +307,7 @@ func verifyBindingV2(a ApprovalV2, got bindingAnswer, gotVaultOp string, now tim
 		Members: a.members(), Op: a.Operation, Handle: a.Handle, Target: a.Target,
 		PolicyVersion: a.PolicyVersion, Approver: got.Approver, HolderHead: got.HolderHead, Nonce: got.Nonce, Exp: got.Exp,
 	}
-	vaultOp, err := b.VaultOp()
+	vaultOp, err := bindingVaultOp(b)
 	if err != nil {
 		return vault.BindingV2{}, "", err
 	}

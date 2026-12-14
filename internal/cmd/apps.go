@@ -63,6 +63,7 @@ func newAppsCmd() *cobra.Command {
 	c := &cobra.Command{Use: "apps", Short: "Manage confidential apps"}
 	c.AddCommand(
 		newAppsListCmd(),
+		newAppsVaultGenesisCmd(),
 		newAppsDescribeCmd(),
 		newAppsCreateCmd(),
 		newAppsSizesCmd(),

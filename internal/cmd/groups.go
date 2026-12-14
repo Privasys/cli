@@ -31,7 +31,7 @@ var helpGroups = map[string][]group{
 		{"Versions and upgrades:", "update upgrade versions upload builds deployments locations sizes"},
 		{"Settings:", "configure action api mcp rename store-listing domains move"},
 		{"Who can use it, and what it can reach:", "owners policy allowed-callers dependencies"},
-		{"Data and its key:", "backup key export-key rotate-key measurements retire-measurement tcb-policy auto-migrate migrate-constellation"},
+		{"Data and its key:", "backup key export-key rotate-key measurements retire-measurement tcb-policy auto-migrate migrate-constellation vault-genesis"},
 	},
 }
 
