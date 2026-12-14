@@ -198,3 +198,31 @@ func TestTheFloor(t *testing.T) {
 		}
 	}
 }
+
+// A release named by its tag states its build for this platform, held to
+// Check's rules: no draft, prerelease, other tag form, asset elsewhere, or
+// release below the floor, and no other platform's asset.
+func TestBuildByTag(t *testing.T) {
+	newFixture(t, PrivasysRepo, privasysReleases()...)
+	ctx := context.Background()
+
+	UseProduction()
+	if b, err := Build(ctx, " vault-v0.63.0 "); err != nil || b != build("a") {
+		t.Fatalf("production: %q %v", b, err)
+	}
+	for _, tag := range []string{"vault-v0.64.0", "vault-v0.62.1", "vault-v0.62.0", "vault-v0.61.0", "evil-v1", "vault-v9.9.9", ""} {
+		if b, err := Build(ctx, tag); !errors.Is(err, ErrUnpublished) {
+			t.Errorf("%q: %q %v", tag, b, err)
+		}
+	}
+
+	UseTest()
+	if b, err := Build(ctx, "vault-v0.63.0"); err != nil || b != build("b") {
+		t.Fatalf("test: %q %v", b, err)
+	}
+
+	UseNone()
+	if _, err := Build(ctx, "vault-v0.63.0"); !errors.Is(err, ErrNoSource) {
+		t.Fatalf("no source: %v", err)
+	}
+}

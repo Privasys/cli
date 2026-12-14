@@ -655,7 +655,7 @@ func TestSeveralPoliciesUnderOneApproval(t *testing.T) {
 	for _, id := range ids {
 		id := id
 		targets = append(targets, approvalTarget{Name: id, Prepare: func(ctx context.Context) ([]*approvalOp, error) {
-			return preparePolicy(ctx, client, id, policyChange{App: id})
+			return preparePolicy(ctx, client, id, policyChange{App: id}, nil)
 		}})
 	}
 	var out bytes.Buffer
@@ -795,7 +795,7 @@ func policyRun(t *testing.T, f *fakeRoll, mutate func(*approvalRun)) (map[string
 	for _, id := range policyApps {
 		id := id
 		targets = append(targets, approvalTarget{Name: id, Prepare: func(ctx context.Context) ([]*approvalOp, error) {
-			return preparePolicy(ctx, client, id, policyChange{App: id})
+			return preparePolicy(ctx, client, id, policyChange{App: id}, nil)
 		}})
 	}
 	var out bytes.Buffer

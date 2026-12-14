@@ -138,18 +138,27 @@ func use(s *Source, why error) {
 	memo = map[string]result{}
 }
 
+// source is this run's vault release source, or why there is none.
+func source() (*Source, error) {
+	mu.Lock()
+	s, why := active, activeErr
+	mu.Unlock()
+	if s != nil {
+		return s, nil
+	}
+	if why != nil {
+		return nil, fmt.Errorf("%w: the configured vault release source cannot be used: %v", ErrNoSource, why)
+	}
+	return nil, fmt.Errorf("%w: a private deployment's vaults are trusted only from a signed release source of its own: set vault-release-source, vault-release-asset and vault-release-keys with `privasys config set`", ErrNoSource)
+}
+
 // Check names the published release built as mrenclave, for this run's
 // platform, or refuses. Answers are kept for this process only, so a release
 // withdrawn (marked a prerelease) is refused from the next run on.
 func Check(ctx context.Context, mrenclave string) (string, error) {
-	mu.Lock()
-	s, why := active, activeErr
-	mu.Unlock()
-	if s == nil {
-		if why != nil {
-			return "", fmt.Errorf("%w: the configured vault release source cannot be used: %v", ErrNoSource, why)
-		}
-		return "", fmt.Errorf("%w: a private deployment's vaults are trusted only from a signed release source of its own: set vault-release-source, vault-release-asset and vault-release-keys with `privasys config set`", ErrNoSource)
+	s, err := source()
+	if err != nil {
+		return "", err
 	}
 	want := strings.ToLower(strings.TrimSpace(mrenclave))
 	key := s.Asset + "|" + want
@@ -178,73 +187,83 @@ func Published(ctx context.Context, mrenclave string) (string, error) {
 	return Check(ctx, mrenclave)
 }
 
-// published reads the releases. A draft, a prerelease, a tag of another form
-// (or below the floor, for Privasys), or an asset anywhere but the release's
-// own is never a match; with a pin, neither is a release whose statement does
-// not open under it or does not list the asset's exact bytes.
+// Build is the build the published vault release tag states for this run's
+// platform, or a refusal: how an owner names a build to approve ahead of a
+// vault roll, by its release and never as a raw measurement. The release is
+// held to Check's rules.
+func Build(ctx context.Context, tag string) (string, error) {
+	s, err := source()
+	if err != nil {
+		return "", err
+	}
+	tag = strings.TrimSpace(tag)
+	rels, err := readReleases(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range rels {
+		if r.Tag != tag {
+			continue
+		}
+		build, ok, refused, err := releaseBuild(ctx, s, r, "")
+		switch {
+		case err != nil:
+			return "", err
+		case refused != nil:
+			return "", fmt.Errorf("%w: %v", ErrUnpublished, refused)
+		case !ok:
+			return "", fmt.Errorf("%w: %s is not a vault release trusted on the %s platform", ErrUnpublished, tag, s.Platform)
+		}
+		return build, nil
+	}
+	return "", fmt.Errorf("%w: no release %s for the %s platform", ErrUnpublished, tag, s.Platform)
+}
+
+// release is one GitHub release, as the list gives it.
+type release struct {
+	Tag        string `json:"tag_name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Assets     []struct {
+		Name string `json:"name"`
+		URL  string `json:"browser_download_url"`
+	} `json:"assets"`
+}
+
+func readReleases(ctx context.Context, s *Source) ([]release, error) {
+	var rels []release
+	body, err := releaseGet(ctx, s.releasesURL(), 4<<20)
+	if err != nil {
+		return nil, fmt.Errorf("read the published vault releases: %w", err)
+	}
+	if err := json.Unmarshal(body, &rels); err != nil {
+		return nil, fmt.Errorf("read the published vault releases: %w", err)
+	}
+	return rels, nil
+}
+
+// published reads the releases for the one built as want.
 func published(ctx context.Context, s *Source, want string) (string, error) {
 	if !hex64.MatchString(want) {
 		return "", fmt.Errorf("%w: %q is not a build", ErrUnpublished, want)
 	}
-	var releases []struct {
-		Tag        string `json:"tag_name"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
-		Assets     []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-	body, err := releaseGet(ctx, s.releasesURL(), 4<<20)
+	rels, err := readReleases(ctx, s)
 	if err != nil {
-		return "", fmt.Errorf("read the published vault releases: %w", err)
-	}
-	if err := json.Unmarshal(body, &releases); err != nil {
-		return "", fmt.Errorf("read the published vault releases: %w", err)
+		return "", err
 	}
 	var refused error
-	for _, r := range releases {
-		if r.Draft || r.Prerelease {
-			continue
-		}
-		if s.Floor && !atOrAboveFloor(r.Tag) || !s.Floor && !privateTag.MatchString(r.Tag) {
-			continue
-		}
-		var assetURL, statementURL string
-		for _, a := range r.Assets {
-			switch {
-			case a.Name == s.Asset && a.URL == s.assetURL(r.Tag, s.Asset):
-				assetURL = a.URL
-			case a.Name == StatementAsset && a.URL == s.assetURL(r.Tag, StatementAsset):
-				statementURL = a.URL
-			}
-		}
-		if assetURL == "" {
-			continue
-		}
-		got, err := releaseGet(ctx, assetURL, vaultReleaseMaxRead)
+	for _, r := range rels {
+		_, ok, why, err := releaseBuild(ctx, s, r, want)
 		if err != nil {
-			return "", fmt.Errorf("read %s's build: %w", r.Tag, err)
+			return "", err
 		}
-		if strings.ToLower(strings.TrimSpace(string(got))) != want {
+		if why != nil {
+			refused = why
 			continue
 		}
-		if s.Pin == nil {
+		if ok {
 			return r.Tag, nil
 		}
-		if statementURL == "" {
-			refused = fmt.Errorf("%s has no %s", r.Tag, StatementAsset)
-			continue
-		}
-		raw, err := releaseGet(ctx, statementURL, statementMaxRead)
-		if err != nil {
-			return "", fmt.Errorf("read %s's %s: %w", r.Tag, StatementAsset, err)
-		}
-		if err := verifyStatement(s, r.Tag, got, raw); err != nil {
-			refused = fmt.Errorf("%s: %w", r.Tag, err)
-			continue
-		}
-		return r.Tag, nil
 	}
 	if refused != nil {
 		return "", fmt.Errorf("%w: %v", ErrUnpublished, refused)
@@ -253,6 +272,58 @@ func published(ctx context.Context, s *Source, want string) (string, error) {
 		return "", fmt.Errorf("%w (vault-v%d.%d.%d or later, %s)", ErrUnpublished, floor[0], floor[1], floor[2], s.Asset)
 	}
 	return "", fmt.Errorf("%w (%s, %s)", ErrUnpublished, s.Repo, s.Asset)
+}
+
+// releaseBuild reads the build r states, when r is a release s trusts. A
+// draft, a prerelease, a tag of another form (or below the floor, for
+// Privasys), or an asset anywhere but the release's own is never one (ok
+// false); with want, neither is a release stating another build. With a pin,
+// a release whose statement does not open under it or does not list the
+// asset's exact bytes is refused (refused set). err is a failed read.
+func releaseBuild(ctx context.Context, s *Source, r release, want string) (build string, ok bool, refused, err error) {
+	if r.Draft || r.Prerelease {
+		return "", false, nil, nil
+	}
+	if s.Floor && !atOrAboveFloor(r.Tag) || !s.Floor && !privateTag.MatchString(r.Tag) {
+		return "", false, nil, nil
+	}
+	var assetURL, statementURL string
+	for _, a := range r.Assets {
+		switch {
+		case a.Name == s.Asset && a.URL == s.assetURL(r.Tag, s.Asset):
+			assetURL = a.URL
+		case a.Name == StatementAsset && a.URL == s.assetURL(r.Tag, StatementAsset):
+			statementURL = a.URL
+		}
+	}
+	if assetURL == "" {
+		return "", false, nil, nil
+	}
+	got, err := releaseGet(ctx, assetURL, vaultReleaseMaxRead)
+	if err != nil {
+		return "", false, nil, fmt.Errorf("read %s's build: %w", r.Tag, err)
+	}
+	build = strings.ToLower(strings.TrimSpace(string(got)))
+	if want != "" && build != want {
+		return "", false, nil, nil
+	}
+	if !hex64.MatchString(build) {
+		return "", false, fmt.Errorf("%s's %s states no build", r.Tag, s.Asset), nil
+	}
+	if s.Pin == nil {
+		return build, true, nil, nil
+	}
+	if statementURL == "" {
+		return "", false, fmt.Errorf("%s has no %s", r.Tag, StatementAsset), nil
+	}
+	raw, err := releaseGet(ctx, statementURL, statementMaxRead)
+	if err != nil {
+		return "", false, nil, fmt.Errorf("read %s's %s: %w", r.Tag, StatementAsset, err)
+	}
+	if err := verifyStatement(s, r.Tag, got, raw); err != nil {
+		return "", false, fmt.Errorf("%s: %w", r.Tag, err), nil
+	}
+	return build, true, nil, nil
 }
 
 // atOrAboveFloor: the tag is vault-vX.Y.Z and not older than the floor.

@@ -92,6 +92,8 @@ func newAppsPolicySignCmd() *cobra.Command {
 		fresh     bool
 		readers   []string
 		clearRdrs bool
+		keepCons  bool
+		allowBlds []string
 		printOnly bool
 		fromFile  string
 		label     string
@@ -119,10 +121,25 @@ checks that the approval binds this exact document.
                      privasys apps domains
   --clear-domains    stop serving any hostname directly
   --fresh            start from an empty document instead of the stored one
+  --keep-constellation
+                     keep the stored constellation instead of pinning the
+                     vault build the app's data key is on
+  --allow-build      a published vault release the key may also be loaded
+                     from, approved ahead of a vault roll (repeatable)
   --print            print the document and its digest without approving
 
 The document starts from the one the platform holds for the app, so approving
 one change keeps the rest: the flags you pass replace their own field only.
+
+For an app with a data key on vaults, the document also pins the vault build
+the key is on (its "constellation"): the app then loads its key from vaults of
+no other build, and backs up and restores only with one pinned. The CLI pins
+the build of the vault group the platform addresses the key on, only after
+reading the key there itself, over attested connections, and checking that
+the build is a published vault release. A move between groups of that build
+needs no new approval. Before a vault roll to a new build, approve it ahead
+with --allow-build <its release, vault-vX.Y.Z>; once the key has moved, a
+plain approve narrows the pin back to the one build it is on.
 
 Several apps take one approval. Name them to apply the same flags to each, or
 give each app its own changes with --from-file:
@@ -131,7 +148,8 @@ give each app its own changes with --from-file:
            {"app":"mail-connector","dependencies":{"entries":[...]},"seq":12}]}
 
 An entry takes app, seq, dependencies, allowed_callers, owners, approver,
-domains, clear_domains, metrics_readers, clear_metrics_readers and fresh.
+domains, clear_domains, metrics_readers, clear_metrics_readers, fresh,
+keep_constellation and allow_builds.
 
   --from-file        the apps to approve and each one's changes
   --label            the description on the approval card
@@ -141,7 +159,7 @@ domains, clear_domains, metrics_readers, clear_metrics_readers and fresh.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			change := policyChange{
 				Seq: seq, Dependencies: deps, AllowedCallers: callers, Owners: owners, Approver: approver,
-				Domains: domains, ClearDomains: clearDoms, Fresh: fresh,
+				Domains: domains, ClearDomains: clearDoms, Fresh: fresh, KeepConstellation: keepCons, AllowBuilds: allowBlds,
 				MetricsReaders: readers, ClearMetricsReaders: clearRdrs,
 			}
 			if err := change.check(); err != nil {
@@ -173,7 +191,7 @@ domains, clear_domains, metrics_readers, clear_metrics_readers and fresh.
 			if err != nil {
 				return err
 			}
-			policy, err := buildPolicy(ctx, client, appID, change)
+			policy, err := buildPolicy(ctx, client, appID, change, approvePinner(env, client))
 			if err != nil {
 				return err
 			}
@@ -234,6 +252,12 @@ domains, clear_domains, metrics_readers, clear_metrics_readers and fresh.
 		_ = cmd.Flags().MarkHidden("metrics-reader")
 		_ = cmd.Flags().MarkHidden("clear-metrics-readers")
 	}
+	cmd.Flags().BoolVar(&keepCons, "keep-constellation", false, "keep the stored constellation instead of pinning the build the app's data key is on")
+	cmd.Flags().StringArrayVar(&allowBlds, "allow-build", nil, "a published vault release (vault-vX.Y.Z) the app's data key may also be loaded from, ahead of a vault roll (repeatable)")
+	if !constellationBuildsLive {
+		_ = cmd.Flags().MarkHidden("keep-constellation")
+		_ = cmd.Flags().MarkHidden("allow-build")
+	}
 	cmd.Flags().BoolVar(&printOnly, "print", false, "print the document and its digest without approving")
 	cmd.Flags().StringVar(&fromFile, "from-file", "", "JSON file naming the apps to approve and each one's changes")
 	cmd.Flags().StringVar(&label, "label", "", "the description on the approval card, for several apps")
@@ -259,6 +283,12 @@ type policyChange struct {
 	// ClearMetricsReaders lets no one.
 	MetricsReaders      []string `json:"metrics_readers"`
 	ClearMetricsReaders bool     `json:"clear_metrics_readers"`
+	// KeepConstellation carries the stored constellation instead of pinning
+	// the one the app's data key is on.
+	KeepConstellation bool `json:"keep_constellation"`
+	// AllowBuilds names published vault releases approved besides the
+	// build the key is on now, ahead of a vault roll.
+	AllowBuilds []string `json:"allow_builds"`
 }
 
 func (c policyChange) check() error {
@@ -270,6 +300,12 @@ func (c policyChange) check() error {
 	}
 	if (c.ClearMetricsReaders || len(c.MetricsReaders) > 0) && !metricsReadersLive {
 		return errMetricsReadersNotLive
+	}
+	if len(c.AllowBuilds) > 0 && c.KeepConstellation {
+		return fmt.Errorf("--allow-build and --keep-constellation cannot be used together")
+	}
+	if (len(c.AllowBuilds) > 0 || c.KeepConstellation) && !constellationBuildsLive {
+		return errConstellationNotLive
 	}
 	return nil
 }
@@ -329,11 +365,16 @@ type builtPolicy struct {
 	doc    map[string]any
 	bytes  []byte
 	digest string
+	// pin is the constellation this document pins afresh, nil when it carries
+	// the stored one or has none.
+	pin *constellationPin
 }
 
 // buildPolicy starts from the document the platform holds, so approving one
 // change keeps the rest.
-func buildPolicy(ctx context.Context, client *api.Client, appID string, c policyChange) (*builtPolicy, error) {
+// pin, when given, pins the constellation the app's data key is on, unless the
+// change keeps the stored one.
+func buildPolicy(ctx context.Context, client *api.Client, appID string, c policyChange, pin constellationPinner) (*builtPolicy, error) {
 	cur, _ := client.GetAppPolicy(ctx, appID)
 	seq := c.Seq
 	if seq == 0 {
@@ -391,6 +432,21 @@ func buildPolicy(ctx context.Context, client *api.Client, appID string, c policy
 	if c.ClearMetricsReaders {
 		doc["metrics_readers"] = []string{}
 	}
+	var pinned *constellationPin
+	if pin != nil && !c.KeepConstellation {
+		p, err := pin(ctx, appID, c.AllowBuilds)
+		if err != nil {
+			return nil, fmt.Errorf("the constellation to pin: %w", err)
+		}
+		if p != nil {
+			raw, err := json.Marshal(p.doc())
+			if err != nil {
+				return nil, err
+			}
+			doc["constellation"] = json.RawMessage(raw)
+			pinned = p
+		}
+	}
 	// Compact bytes: the approval binds their digest, and anything that
 	// re-encoded the JSON on the way would break it.
 	docBytes, err := json.Marshal(doc)
@@ -398,7 +454,7 @@ func buildPolicy(ctx context.Context, client *api.Client, appID string, c policy
 		return nil, err
 	}
 	sum := sha256.Sum256(docBytes)
-	return &builtPolicy{appID: appID, seq: seq, doc: doc, bytes: docBytes, digest: hex.EncodeToString(sum[:])}, nil
+	return &builtPolicy{appID: appID, seq: seq, doc: doc, bytes: docBytes, digest: hex.EncodeToString(sum[:]), pin: pinned}, nil
 }
 
 // handle is what the approval binds. The namespace is disjoint from vault key
@@ -414,6 +470,10 @@ func (p *builtPolicy) approvalContext(ctx context.Context, client *api.Client, t
 	if name == "" {
 		name = typed
 	}
+	summary := policySummaryNamed(p.doc, func(id string) string { return appFriendlyName(ctx, client, id) })
+	if line := constellationLine(p.doc, p.pin); line != "" {
+		summary += "\n" + line
+	}
 	return map[string]string{
 		"app_name": name,
 		"version":  fmt.Sprintf("policy seq %d", p.seq),
@@ -421,7 +481,7 @@ func (p *builtPolicy) approvalContext(ctx context.Context, client *api.Client, t
 		"app_id":   p.appID,
 		// What the document does, in words, next to the digest it binds,
 		// with the apps it lists named as the control plane names them.
-		"summary": policySummaryNamed(p.doc, func(id string) string { return appFriendlyName(ctx, client, id) }),
+		"summary": summary,
 	}
 }
 
@@ -440,6 +500,7 @@ func (p *builtPolicy) upload(ctx context.Context, client *api.Client, token stri
 // runPolicyApprovals approves several apps' policies under one approval.
 func runPolicyApprovals(cmd *cobra.Command, env *Env, client *api.Client, changes []policyChange, label string, dryRun, oneByOne bool) error {
 	ctx := cmd.Context()
+	pin := approvePinner(env, client)
 	targets := make([]approvalTarget, 0, len(changes))
 	seen := map[string]bool{}
 	for _, change := range changes {
@@ -453,7 +514,7 @@ func runPolicyApprovals(cmd *cobra.Command, env *Env, client *api.Client, change
 		}
 		seen[appID] = true
 		targets = append(targets, approvalTarget{Name: change.App, Prepare: func(ctx context.Context) ([]*approvalOp, error) {
-			return preparePolicy(ctx, client, appID, change)
+			return preparePolicy(ctx, client, appID, change, pin)
 		}})
 	}
 	if label == "" {
@@ -534,8 +595,8 @@ func policyTable(p map[string]interface{}) output.Table {
 	return output.Table{Headers: []string{"FIELD", "VALUE"}, Rows: rows}
 }
 
-func preparePolicy(ctx context.Context, client *api.Client, appID string, change policyChange) ([]*approvalOp, error) {
-	policy, err := buildPolicy(ctx, client, appID, change)
+func preparePolicy(ctx context.Context, client *api.Client, appID string, change policyChange, pin constellationPinner) ([]*approvalOp, error) {
+	policy, err := buildPolicy(ctx, client, appID, change, pin)
 	if err != nil {
 		return nil, err
 	}

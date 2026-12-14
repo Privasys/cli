@@ -344,6 +344,11 @@ func findKeyVaults(ctx context.Context, env *Env, client *api.Client, handle, at
 	if err != nil {
 		return nil, err
 	}
+	return readKeyHome(ctx, env, client, handle, attTok, cons)
+}
+
+// readKeyHome is findKeyVaults over the constellations given.
+func readKeyHome(ctx context.Context, env *Env, client *api.Client, handle, attTok string, cons []api.LiveConstellation) (*keyHome, error) {
 	return pickKeyHome(handle, cons, func(c api.LiveConstellation) (*keyHome, error) {
 		d, err := client.VaultDirectoryAt(ctx, c.ID)
 		if err != nil {
