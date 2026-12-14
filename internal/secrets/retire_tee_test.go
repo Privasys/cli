@@ -5,6 +5,8 @@ package secrets
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -88,5 +90,20 @@ func TestRetireApproval(t *testing.T) {
 	}
 	if a.Operation != vault.BindRetireTee || a.Target != digestOf("old") || a.PolicyVersion != 9 || len(a.NewPolicy) != 0 {
 		t.Errorf("approval = %+v", a)
+	}
+}
+
+// A vault release that predates RetireTee echoes the request back, which the
+// client reads as an unexpected response: named plainly. Other errors pass.
+func TestRetireErrorOnAnOldVault(t *testing.T) {
+	if got := retireError(fmt.Errorf("send: %w", vault.ErrUnexpectedResponse)); got != ErrRetireUnsupported {
+		t.Errorf("old vault: %v", got)
+	}
+	other := errors.New("a key whose rules name an enclave by index cannot retire one")
+	if got := retireError(other); got != other {
+		t.Errorf("other error: %v", got)
+	}
+	if retireError(nil) != nil {
+		t.Error("nil became an error")
 	}
 }

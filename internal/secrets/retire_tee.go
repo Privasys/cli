@@ -214,8 +214,22 @@ func ApplyRetireTee(ctx context.Context, d *api.VaultDirectory, attTok, handle s
 		if len(a.Approvals) > 0 {
 			uctx = vault.WithApprovals(uctx, a.Approvals)
 		}
-		_, out[m.Endpoint] = c.RetireTee(uctx, handle, m.Index)
+		_, rerr := c.RetireTee(uctx, handle, m.Index)
+		out[m.Endpoint] = retireError(rerr)
 		c.Close()
 	}
 	return out
+}
+
+// ErrRetireUnsupported is a member whose vault release predates RetireTee.
+var ErrRetireUnsupported = errors.New("this vault group's release does not support retiring a release yet")
+
+// retireError names the refusal of a vault release that predates RetireTee:
+// the enclave answers a request it does not know by echoing it back, which
+// the client reads as an unexpected response.
+func retireError(err error) error {
+	if errors.Is(err, vault.ErrUnexpectedResponse) {
+		return ErrRetireUnsupported
+	}
+	return err
 }
