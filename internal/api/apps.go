@@ -619,6 +619,7 @@ func (c *Client) GetAppPolicy(ctx context.Context, id string) (map[string]interf
 	if err := c.do(ctx, http.MethodGet, "/api/v1/apps/"+id+"/policy", nil, &out); err != nil {
 		return nil, err
 	}
+	redactApprovalToken(out)
 	return out, nil
 }
 
