@@ -154,7 +154,8 @@ func TestMergeStoredPolicyKeepsTheRest(t *testing.T) {
 		"allowed_callers":{"entries":[{"app_id":"x"}],"platforms":["p1"]},
 		"dependencies":{"entries":[{"app_id":"y"}]},
 		"constellation":{"mrenclave":"m","endpoints":["e:1"]},
-		"domains":["shop.example.com"]}`), &stored); err != nil {
+		"domains":["shop.example.com"],
+		"metrics_readers":["sub-2"]}`), &stored); err != nil {
 		t.Fatal(err)
 	}
 	doc := mergeStoredPolicy(stored)
@@ -163,7 +164,7 @@ func TestMergeStoredPolicyKeepsTheRest(t *testing.T) {
 			t.Errorf("%s must not carry over", key)
 		}
 	}
-	for _, key := range []string{"owners", "allowed_callers", "dependencies", "constellation", "domains"} {
+	for _, key := range []string{"owners", "allowed_callers", "dependencies", "constellation", "domains", "metrics_readers"} {
 		if _, ok := doc[key]; !ok {
 			t.Errorf("%s must carry over", key)
 		}

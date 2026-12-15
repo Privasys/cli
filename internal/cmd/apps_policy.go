@@ -90,6 +90,8 @@ func newAppsPolicySignCmd() *cobra.Command {
 		domains   []string
 		clearDoms bool
 		fresh     bool
+		readers   []string
+		clearRdrs bool
 		printOnly bool
 		fromFile  string
 		label     string
@@ -129,7 +131,7 @@ give each app its own changes with --from-file:
            {"app":"mail-connector","dependencies":{"entries":[...]},"seq":12}]}
 
 An entry takes app, seq, dependencies, allowed_callers, owners, approver,
-domains, clear_domains and fresh.
+domains, clear_domains, metrics_readers, clear_metrics_readers and fresh.
 
   --from-file        the apps to approve and each one's changes
   --label            the description on the approval card
@@ -140,6 +142,7 @@ domains, clear_domains and fresh.
 			change := policyChange{
 				Seq: seq, Dependencies: deps, AllowedCallers: callers, Owners: owners, Approver: approver,
 				Domains: domains, ClearDomains: clearDoms, Fresh: fresh,
+				MetricsReaders: readers, ClearMetricsReaders: clearRdrs,
 			}
 			if err := change.check(); err != nil {
 				return err
@@ -225,6 +228,12 @@ domains, clear_domains and fresh.
 	cmd.Flags().StringSliceVar(&domains, "domains", nil, "hostnames the enclave may certify and serve directly (comma-separated)")
 	cmd.Flags().BoolVar(&clearDoms, "clear-domains", false, "stop serving any hostname directly")
 	cmd.Flags().BoolVar(&fresh, "fresh", false, "start from an empty document instead of the stored one")
+	cmd.Flags().StringArrayVar(&readers, "metrics-reader", nil, "platform subject who may read the app's usage dashboard (repeatable)")
+	cmd.Flags().BoolVar(&clearRdrs, "clear-metrics-readers", false, "let no one read the app's usage dashboard")
+	if !metricsReadersLive {
+		_ = cmd.Flags().MarkHidden("metrics-reader")
+		_ = cmd.Flags().MarkHidden("clear-metrics-readers")
+	}
 	cmd.Flags().BoolVar(&printOnly, "print", false, "print the document and its digest without approving")
 	cmd.Flags().StringVar(&fromFile, "from-file", "", "JSON file naming the apps to approve and each one's changes")
 	cmd.Flags().StringVar(&label, "label", "", "the description on the approval card, for several apps")
@@ -246,11 +255,21 @@ type policyChange struct {
 	Domains        []string        `json:"domains"`
 	ClearDomains   bool            `json:"clear_domains"`
 	Fresh          bool            `json:"fresh"`
+	// MetricsReaders replaces who may read the app's usage dashboard;
+	// ClearMetricsReaders lets no one.
+	MetricsReaders      []string `json:"metrics_readers"`
+	ClearMetricsReaders bool     `json:"clear_metrics_readers"`
 }
 
 func (c policyChange) check() error {
 	if c.ClearDomains && len(c.Domains) > 0 {
 		return fmt.Errorf("--domains and --clear-domains cannot be used together")
+	}
+	if c.ClearMetricsReaders && len(c.MetricsReaders) > 0 {
+		return fmt.Errorf("--metrics-reader and --clear-metrics-readers cannot be used together")
+	}
+	if (c.ClearMetricsReaders || len(c.MetricsReaders) > 0) && !metricsReadersLive {
+		return errMetricsReadersNotLive
 	}
 	return nil
 }
@@ -361,6 +380,16 @@ func buildPolicy(ctx context.Context, client *api.Client, appID string, c policy
 	}
 	if c.ClearDomains {
 		doc["domains"] = []string{}
+	}
+	if len(c.MetricsReaders) > 0 {
+		subs, err := normaliseMetricsReaders(c.MetricsReaders)
+		if err != nil {
+			return nil, fmt.Errorf("--metrics-reader: %w", err)
+		}
+		doc["metrics_readers"] = subs
+	}
+	if c.ClearMetricsReaders {
+		doc["metrics_readers"] = []string{}
 	}
 	// Compact bytes: the approval binds their digest, and anything that
 	// re-encoded the JSON on the way would break it.
@@ -544,8 +573,8 @@ func preparePolicy(ctx context.Context, client *api.Client, appID string, change
 }
 
 // mergeStoredPolicy returns the fields of the stored document that carry
-// over to the next one: owners, dependencies, allowed callers, constellation
-// and domains. Not the approver: a document without one keeps the current
+// over to the next one: owners, dependencies, allowed callers, constellation,
+// domains and metrics readers. Not the approver: a document without one keeps the current
 // approver, so repeating it would be at best redundant. Not v, app_id, seq or
 // issued_at, which the new document sets itself.
 func mergeStoredPolicy(stored any) map[string]any {
@@ -561,7 +590,7 @@ func mergeStoredPolicy(stored any) map[string]any {
 			}
 		}
 	}
-	for _, key := range []string{"owners", "domains"} {
+	for _, key := range []string{"owners", "domains", "metrics_readers"} {
 		list, ok := m[key].([]any)
 		if !ok {
 			continue
@@ -724,6 +753,13 @@ func policySummaryNamed(doc map[string]any, nameOf func(appID string) string) st
 			lines = append(lines, "Serves directly, with its own certificate: "+strings.Join(names, ", "))
 		} else {
 			lines = append(lines, "Serves no hostname directly")
+		}
+	}
+	if readers, ok := doc["metrics_readers"].([]string); ok {
+		if len(readers) > 0 {
+			lines = append(lines, "Usage dashboard readers, besides the owners: "+strings.Join(readers, ", "))
+		} else {
+			lines = append(lines, "Only the owners can read the usage dashboard")
 		}
 	}
 	if approver, ok := doc["approver"].(string); ok && approver != "" {
