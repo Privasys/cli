@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/Privasys/cli/internal/api"
+	"github.com/Privasys/cli/internal/config"
 )
 
 const (
@@ -256,16 +257,29 @@ func TestAllowBuilds(t *testing.T) {
 // Approve pins nothing until every runtime reads the builds-only form, and
 // the flags that shape the pin are refused until then.
 func TestApprovePinsNothingUntilTheRuntimesReadBuilds(t *testing.T) {
-	if constellationBuildsLive {
+	if constellationBuildsLiveProduction {
 		t.Skip("live")
 	}
-	if approvePinner(nil, nil) != nil {
-		t.Fatal("a pinner before the runtimes read builds")
+	prod, test, private := config.DefaultEndpoint, config.TestEndpoint, "https://cp.example.com"
+	if !config.IsProduction(prod) || !config.IsTestEndpoint(test) {
+		t.Fatal("the platform endpoints moved")
 	}
-	for _, c := range []policyChange{{AllowBuilds: []string{"vault-v0.65.0"}}, {KeepConstellation: true}} {
-		if err := c.check(); err != errConstellationNotLive {
-			t.Errorf("%+v: %v", c, err)
+	for _, ep := range []string{prod, private} {
+		if approvePinner(&Env{Cfg: &config.Configuration{Endpoint: ep}}, nil) != nil {
+			t.Fatalf("%s: a pinner before the runtimes read builds", ep)
 		}
+		for _, c := range []policyChange{{AllowBuilds: []string{"vault-v0.65.0"}}, {KeepConstellation: true}} {
+			if err := c.checkPin(ep); err != errConstellationNotLive {
+				t.Errorf("%s %+v: %v", ep, c, err)
+			}
+		}
+	}
+	// The test platform's runtimes read builds first.
+	if approvePinner(&Env{Cfg: &config.Configuration{Endpoint: test}}, nil) == nil {
+		t.Fatal("no pinner on the test platform")
+	}
+	if err := (policyChange{AllowBuilds: []string{"vault-v0.65.0"}}).checkPin(test); err != nil {
+		t.Errorf("test platform: %v", err)
 	}
 	if err := (policyChange{AllowBuilds: []string{"x"}, KeepConstellation: true}).check(); err == nil || !strings.Contains(err.Error(), "cannot be used together") {
 		t.Errorf("both: %v", err)

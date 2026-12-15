@@ -169,6 +169,9 @@ keep_constellation and allow_builds.
 			if err != nil {
 				return err
 			}
+			if err := change.checkPin(env.Cfg.Endpoint); err != nil {
+				return err
+			}
 			client, err := apiClient(cmd, env)
 			if err != nil {
 				return err
@@ -254,7 +257,7 @@ keep_constellation and allow_builds.
 	}
 	cmd.Flags().BoolVar(&keepCons, "keep-constellation", false, "keep the stored constellation instead of pinning the build the app's data key is on")
 	cmd.Flags().StringArrayVar(&allowBlds, "allow-build", nil, "a published vault release (vault-vX.Y.Z) the app's data key may also be loaded from, ahead of a vault roll (repeatable)")
-	if !constellationBuildsLive {
+	if !constellationBuildsLiveProduction {
 		_ = cmd.Flags().MarkHidden("keep-constellation")
 		_ = cmd.Flags().MarkHidden("allow-build")
 	}
@@ -304,7 +307,13 @@ func (c policyChange) check() error {
 	if len(c.AllowBuilds) > 0 && c.KeepConstellation {
 		return fmt.Errorf("--allow-build and --keep-constellation cannot be used together")
 	}
-	if (len(c.AllowBuilds) > 0 || c.KeepConstellation) && !constellationBuildsLive {
+	return nil
+}
+
+// checkPin refuses the flags that shape the constellation on a platform
+// whose runtimes do not read the builds-only form yet.
+func (c policyChange) checkPin(endpoint string) error {
+	if (len(c.AllowBuilds) > 0 || c.KeepConstellation) && !constellationBuildsLiveOn(endpoint) {
 		return errConstellationNotLive
 	}
 	return nil
@@ -511,6 +520,9 @@ func runPolicyApprovals(cmd *cobra.Command, env *Env, client *api.Client, change
 		}
 		if seen[appID] {
 			return fmt.Errorf("%s is named twice", change.App)
+		}
+		if err := change.checkPin(env.Cfg.Endpoint); err != nil {
+			return fmt.Errorf("%s: %w", change.App, err)
 		}
 		seen[appID] = true
 		targets = append(targets, approvalTarget{Name: change.App, Prepare: func(ctx context.Context) ([]*approvalOp, error) {

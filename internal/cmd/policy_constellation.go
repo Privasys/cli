@@ -14,14 +14,29 @@ import (
 
 	"github.com/Privasys/cli/internal/api"
 	"github.com/Privasys/cli/internal/auth"
+	"github.com/Privasys/cli/internal/config"
 	"github.com/Privasys/cli/internal/vaultrelease"
 )
 
-// constellationBuildsLive says whether every app runtime reads the builds-only
-// constellation. Until then a document carrying "builds" fails delivery (the
-// runtimes refuse unknown members), so approve pins nothing and carries the
-// stored member as it is.
-const constellationBuildsLive = false
+// constellationBuildsLiveProduction says whether every production app
+// runtime reads the builds-only constellation. Until then a document carrying
+// "builds" fails delivery there (the runtimes refuse unknown members), so
+// approve pins nothing on production and carries the stored member as it is.
+const constellationBuildsLiveProduction = false
+
+// constellationBuildsLiveOn says whether approve pins builds on the platform
+// at endpoint: the test platform's runtimes read them first, production's
+// once constellationBuildsLiveProduction is set, and a private deployment's
+// runtimes are not known to.
+func constellationBuildsLiveOn(endpoint string) bool {
+	switch {
+	case config.IsTestEndpoint(endpoint):
+		return true
+	case config.IsProduction(endpoint):
+		return constellationBuildsLiveProduction
+	}
+	return false
+}
 
 // policyConstellation is the "constellation" member of an app's policy, in
 // its builds-only form: the vault builds the app's data key may be loaded
@@ -110,7 +125,7 @@ type constellationPinner func(ctx context.Context, appID string, allow []string)
 // approvePinner is the pinner approve uses: none until every runtime reads
 // the builds-only form.
 func approvePinner(env *Env, client *api.Client) constellationPinner {
-	if !constellationBuildsLive {
+	if !constellationBuildsLiveOn(env.Cfg.Endpoint) {
 		return nil
 	}
 	return keyHomePinner(env, client)
