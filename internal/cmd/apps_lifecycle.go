@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -666,6 +667,12 @@ control or for scripting.`,
 				fmt.Fprintf(cmd.ErrOrStderr(), "staged %v/%v vaults\n", staged["staged"], staged["quorum"])
 			}
 
+			if !cmd.Flags().Changed("pending") {
+				if pendingID, err = pendingFor(ctx, client, appID, vid, staged); err != nil {
+					return err
+				}
+			}
+
 			// Show exactly what is about to be approved (the verify-before-approve step).
 			pend, err := client.ListPending(ctx, appID, vid)
 			if err != nil {
@@ -693,7 +700,7 @@ control or for scripting.`,
 		},
 	}
 	cmd.Flags().StringVar(&enclaveID, "enclave", "", "target enclave id (default: the only compatible one)")
-	cmd.Flags().IntVar(&pendingID, "pending", 0, "pending profile id to promote (default 0)")
+	cmd.Flags().IntVar(&pendingID, "pending", 0, "pending profile id to promote (default: the one just staged)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "promote without an interactive confirmation")
 	return cmd
 }
@@ -781,6 +788,13 @@ version loads cleanly with no locked-data window.`,
 				if !env.Quiet && env.Format == "table" {
 					fmt.Fprintf(cmd.ErrOrStderr(), "staged %v/%v vaults\n", staged["staged"], staged["quorum"])
 				}
+				if !cmd.Flags().Changed("pending") {
+					id, ierr := pendingFor(ctx, client, appID, vid, staged)
+					if ierr != nil {
+						return ierr
+					}
+					pendingID = id
+				}
 				pend, perr := client.ListPending(ctx, appID, vid)
 				if perr != nil {
 					return perr
@@ -825,7 +839,7 @@ version loads cleanly with no locked-data window.`,
 	cmd.Flags().String("version", "", "semver to assign (vX.Y.Z; default auto-bump patch)")
 	cmd.Flags().StringVar(&location, "location", "", "deploy location code (default: where the app runs now; see 'apps locations')")
 	cmd.Flags().StringVar(&enclaveID, "enclave", "", "explicit enclave id, a platform admin override (default: where the app runs now)")
-	cmd.Flags().IntVar(&pendingID, "pending", 0, "pending profile id to promote (default 0)")
+	cmd.Flags().IntVar(&pendingID, "pending", 0, "pending profile id to promote (default: the one just staged)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not prompt before promoting")
 	cmd.Flags().BoolVar(&watch, "watch", false, "poll until the deployment is active or failed")
 	return cmd
@@ -1791,6 +1805,50 @@ func pendingStepUpBinding(ctx context.Context, client *api.Client, appID, vid st
 	return "", 0, fmt.Errorf("pending profile #%d not found; stage the measurement first", pendingID)
 }
 
+// pendingFor is the staged build to promote when --pending is not given: the
+// id the stage just answered with, or else the only one the vaults hold for
+// the version. None, or several, is refused rather than guessed.
+func pendingFor(ctx context.Context, client *api.Client, appID, vid string, staged map[string]interface{}) (int, error) {
+	if id, ok := staged["pending_id"].(float64); ok && id >= 0 {
+		return int(id), nil
+	}
+	pend, err := client.ListPending(ctx, appID, vid)
+	if err != nil {
+		return 0, err
+	}
+	return onlyPending(pend)
+}
+
+// onlyPending is the one pending id a pending list holds, across its vaults.
+func onlyPending(pend map[string]interface{}) (int, error) {
+	seen := map[int]bool{}
+	var ids []string
+	vaults, _ := pend["vaults"].([]interface{})
+	for _, v := range vaults {
+		vm, _ := v.(map[string]interface{})
+		plist, _ := vm["pending"].([]interface{})
+		for _, p := range plist {
+			pm, _ := p.(map[string]interface{})
+			f, ok := pm["id"].(float64)
+			if !ok || seen[int(f)] {
+				continue
+			}
+			seen[int(f)] = true
+			ids = append(ids, fmt.Sprintf("#%d", int(f)))
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return 0, fmt.Errorf("nothing is staged for this version; stage the measurement first")
+	case 1:
+		for id := range seen {
+			return id, nil
+		}
+	}
+	sort.Strings(ids)
+	return 0, fmt.Errorf("several builds are staged (%s); name one with --pending", strings.Join(ids, ", "))
+}
+
 // jsonNum coerces a decoded JSON number (float64) to a float, 0 if absent.
 func jsonNum(v interface{}) float64 {
 	f, _ := v.(float64)
@@ -1821,6 +1879,11 @@ func newVersionsPromoteCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if !cmd.Flags().Changed("pending") {
+				if pendingID, err = pendingFor(cmd.Context(), client, appID, vid, nil); err != nil {
+					return err
+				}
+			}
 			res, err := promoteWithStepUp(cmd, env, client, appID, vid, pendingID)
 			if err != nil {
 				return err
@@ -1828,7 +1891,7 @@ func newVersionsPromoteCmd() *cobra.Command {
 			return emitFanout(cmd, env, res, "promoted")
 		},
 	}
-	c.Flags().IntVar(&pendingID, "pending", 0, "pending profile id (stable across vaults; default 0)")
+	c.Flags().IntVar(&pendingID, "pending", 0, "pending profile id (stable across vaults; default: the only one staged)")
 	return c
 }
 
