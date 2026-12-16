@@ -132,6 +132,15 @@ func approvePinner(env *Env, client *api.Client) constellationPinner {
 	return keyHomePinner(env, client)
 }
 
+// runtimeReadsBuilds says whether an app's runtime reads the builds-only
+// constellation: container apps, which run on the TDX and GPU hosts
+// (enclave-os-virtual). A WASM app's runtime (Mini) or any other refuses a
+// policy member it does not know, so no pin goes to it; an unknown type pins
+// nothing either.
+func runtimeReadsBuilds(app map[string]interface{}) bool {
+	return appType(app) == "container"
+}
+
 // keyHomePinner pins the build the app's data key is on, as the CLI finds it,
 // never on the platform's word alone:
 //   - the group is the one the platform loads and backs up the key from (the
@@ -144,6 +153,16 @@ func keyHomePinner(env *Env, client *api.Client) constellationPinner {
 		attTok string
 	)
 	return func(ctx context.Context, appID string, allow []string) (*constellationPin, error) {
+		app, err := client.GetApp(ctx, appID)
+		if err != nil {
+			return nil, fmt.Errorf("the app's runtime: %w", err)
+		}
+		if !runtimeReadsBuilds(app) {
+			if len(allow) > 0 {
+				return nil, errors.New("--allow-build: the app's runtime does not read vault builds (only container apps do)")
+			}
+			return nil, nil
+		}
 		tgt, err := client.GetVaultExportTarget(ctx, appID)
 		if err != nil {
 			var se *api.StatusError

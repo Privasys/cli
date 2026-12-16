@@ -277,6 +277,44 @@ func TestApprovePinsOnlyWhereTheRuntimesReadBuilds(t *testing.T) {
 	}
 }
 
+// A builds pin goes only to an app whose runtime reads it: a container app.
+// For a WASM app, or one whose type is not known, the pinner pins nothing and
+// never asks where the key is, and --allow-build is refused.
+func TestPinOnlyForRuntimesThatReadBuilds(t *testing.T) {
+	for _, c := range []struct {
+		typ    string
+		reads  bool
+		asksAt bool
+	}{{"container", true, true}, {"wasm", false, false}, {"", false, false}} {
+		asked := false
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/vault-export-target") {
+				asked = true
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			app := map[string]string{"name": "app"}
+			if c.typ != "" {
+				app["app_type"] = c.typ
+			}
+			_ = json.NewEncoder(w).Encode(app)
+		}))
+		pinner := keyHomePinner(&Env{Cfg: &config.Configuration{}}, api.New(srv.URL, "owner"))
+		pin, err := pinner(context.Background(), "a1", nil)
+		if err != nil || pin != nil || asked != c.asksAt {
+			t.Errorf("%q: pin %v, err %v, asked %v", c.typ, pin, err, asked)
+		}
+		_, err = pinner(context.Background(), "a1", []string{"vault-v0.65.0"})
+		if c.reads != (err == nil || strings.Contains(err.Error(), "no data key")) {
+			t.Errorf("%q --allow-build: %v", c.typ, err)
+		}
+		if runtimeReadsBuilds(map[string]interface{}{"app_type": c.typ}) != c.reads {
+			t.Errorf("%q: runtimeReadsBuilds", c.typ)
+		}
+		srv.Close()
+	}
+}
+
 func TestHex64Build(t *testing.T) {
 	if !hex64Build(pinOld) || hex64Build(strings.ToUpper(pinOld)) || hex64Build(pinOld[:63]) || hex64Build(pinOld[:63]+"g") {
 		t.Fatal("hex64Build")
