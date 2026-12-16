@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -17,22 +16,14 @@ import (
 	"github.com/Privasys/cli/internal/api"
 )
 
-// An app's TEE keys are the keys its own enclave created on the vaults: its
-// F5 derivation key and its anchors. They follow the app's releases like its
-// data key, but the platform's version records do not carry them.
+// An app's TEE key is the key its own enclave created on the vaults: its F5
+// derivation key. It follows the app's releases like its data key, but the
+// platform's version records do not carry it.
 
-// anchorName is the name of an anchor, as the wallet reads it.
-var anchorName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-
-// TeeKeyHandle reports whether handle is one of app appID's TEE keys:
-// apps.privasys.org/<32 hex>/f5/derive or apps.privasys.org/<32 hex>/anchors/<name>.
+// TeeKeyHandle reports whether handle is app appID's TEE key:
+// exactly apps.privasys.org/<32 hex>/f5/derive.
 func TeeKeyHandle(appID, handle string) bool {
-	scope := "apps.privasys.org/" + strings.ToLower(strings.ReplaceAll(appID, "-", ""))
-	if handle == scope+"/f5/derive" {
-		return true
-	}
-	name, ok := strings.CutPrefix(handle, scope+"/anchors/")
-	return ok && anchorName.MatchString(name)
+	return handle == "apps.privasys.org/"+strings.ToLower(strings.ReplaceAll(appID, "-", ""))+"/f5/derive"
 }
 
 // ReadTeeKeyHandles lists the app's TEE keys the owner holds on every member

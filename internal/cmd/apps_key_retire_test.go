@@ -39,11 +39,3 @@ func TestHoldsRunning(t *testing.T) {
 		t.Errorf("a member without the running release: %v", err)
 	}
 }
-
-func TestTeeKeyKind(t *testing.T) {
-	app := "304e0fe6-2f80-473a-a8c7-68916de8db65"
-	if teeKeyKind(app, "apps.privasys.org/304e0fe62f80473aa8c768916de8db65/f5/derive") != "F5 key" ||
-		teeKeyKind(app, "apps.privasys.org/304e0fe62f80473aa8c768916de8db65/anchors/a") != "anchor" {
-		t.Error("kind")
-	}
-}

@@ -15,9 +15,6 @@ func TestTeeKeyHandle(t *testing.T) {
 	scope := "apps.privasys.org/304e0fe62f80473aa8c768916de8db65"
 	for h, want := range map[string]bool{
 		scope + "/f5/derive":                  true,
-		scope + "/anchors/issuance-0011":      true,
-		scope + "/anchors/":                   false,
-		scope + "/anchors/a/b":                false,
 		scope + "/storage-kek/v19":            false,
 		scope + "/f5/derive/v2":               false,
 		"apps.privasys.org/other/f5/derive":   false,

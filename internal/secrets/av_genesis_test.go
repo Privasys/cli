@@ -20,7 +20,7 @@ func vectorGenesis() GenesisStatement {
 	id := strings.ReplaceAll(app, "-", "")
 	return GenesisStatement{
 		AppID: app, ConstellationID: "c-test", Exp: 1797300600,
-		Handles:     []string{"apps.privasys.org/" + id + "/anchors/issuance-0011223344556677", "apps.privasys.org/" + id + "/f5/derive"},
+		Handles:     []string{"apps.privasys.org/" + id + "/f5/derive"},
 		ImageDigest: strings.Repeat("5a", 32),
 		Members: []GenesisMember{
 			{MemberID: strings.Repeat("11", 32), Endpoint: "198.51.100.1:54330"},
@@ -38,17 +38,17 @@ func TestGenesisVector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"app_id":"304e0fe6-2f80-473a-a8c7-68916de8db65","constellation_id":"c-test","exp":1797300600,"handles":["apps.privasys.org/304e0fe62f80473aa8c768916de8db65/anchors/issuance-0011223344556677","apps.privasys.org/304e0fe62f80473aa8c768916de8db65/f5/derive"],"image_digest":"` + strings.Repeat("5a", 32) + `","members":[{"endpoint":"198.51.100.1:54330","member_id":"` + strings.Repeat("11", 32) + `"},{"endpoint":"198.51.100.2:54330","member_id":"` + strings.Repeat("22", 32) + `"},{"endpoint":"198.51.100.3:54330","member_id":"` + strings.Repeat("33", 32) + `"}],"mrenclave":"` + strings.Repeat("6b", 32) + `","n":3,"nonce":"c3RhdGVtZW50LW5vbmNlLWZvci10aGUtZ2VuZXNpcy0"}`
+	want := `{"app_id":"304e0fe6-2f80-473a-a8c7-68916de8db65","constellation_id":"c-test","exp":1797300600,"handles":["apps.privasys.org/304e0fe62f80473aa8c768916de8db65/f5/derive"],"image_digest":"` + strings.Repeat("5a", 32) + `","members":[{"endpoint":"198.51.100.1:54330","member_id":"` + strings.Repeat("11", 32) + `"},{"endpoint":"198.51.100.2:54330","member_id":"` + strings.Repeat("22", 32) + `"},{"endpoint":"198.51.100.3:54330","member_id":"` + strings.Repeat("33", 32) + `"}],"mrenclave":"` + strings.Repeat("6b", 32) + `","n":3,"nonce":"c3RhdGVtZW50LW5vbmNlLWZvci10aGUtZ2VuZXNpcy0"}`
 	if string(c) != want {
 		t.Fatalf("JCS\n%s\nwant\n%s", c, want)
 	}
 	target, err := s.Target()
-	if err != nil || target != "7655a2f32c59fa4cec264f36e481695eaf2d883dcc7a139e47d28daf9d4070b3" {
+	if err != nil || target != "f25664d42c1600c63e306badc04eba6ffafe25c003068dbfb62ccdd456662065" {
 		t.Fatalf("target %s %v", target, err)
 	}
 	b := vault.BindingV2{Members: s.MemberIDs(), Op: BindAvGenesis, Handle: s.AppID, Target: target,
 		Approver: "oidc:0:owner-sub-example", Nonce: "AAECAwQFBgcICQoLDA0ODw", Exp: 1797300300}
-	if op, err := bindingVaultOp(b); err != nil || op != "JV3fqds8xWNTOWqBkzpImMSzhsRw7aAMu61dQhZrI7o" {
+	if op, err := bindingVaultOp(b); err != nil || op != "OxyKWTrZKIQnMsjXW6_s7c893QxGEGa-spJItkPt3iI" {
 		t.Fatalf("vault_op %s %v", op, err)
 	}
 }
@@ -110,7 +110,7 @@ func genesisAnswer(t *testing.T, s GenesisStatement, mutate func(m map[string]an
 func TestParseGenesis(t *testing.T) {
 	s := vectorGenesis()
 	p, err := ParseGenesis(genesisAnswer(t, s, nil), "304e0fe62f80473aa8c768916de8db65")
-	if err != nil || p.Target != "7655a2f32c59fa4cec264f36e481695eaf2d883dcc7a139e47d28daf9d4070b3" {
+	if err != nil || p.Target != "f25664d42c1600c63e306badc04eba6ffafe25c003068dbfb62ccdd456662065" {
 		t.Fatalf("%+v %v", p, err)
 	}
 	bad := map[string]func(m map[string]any){
@@ -123,7 +123,7 @@ func TestParseGenesis(t *testing.T) {
 		"extra field":    func(m map[string]any) { m["genesis"] = map[string]any{"app_id": s.AppID, "extra": 1} },
 		"unsorted handles": func(m map[string]any) {
 			x := vectorGenesis()
-			x.Handles[0], x.Handles[1] = x.Handles[1], x.Handles[0]
+			x.Handles = []string{x.Handles[0] + "/b", x.Handles[0] + "/a"}
 			m["genesis"] = x
 		},
 		"bad handle": func(m map[string]any) { x := vectorGenesis(); x.Handles = []string{"a b"}; m["genesis"] = x },

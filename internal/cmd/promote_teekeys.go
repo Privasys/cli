@@ -18,8 +18,7 @@ import (
 	"github.com/Privasys/cli/internal/secrets"
 )
 
-// teeKeyPromoteOps are the promotes of the app's TEE keys (its F5 key and
-// anchors) to want, the profile the platform staged on its data key for the
+// teeKeyPromoteOps are the promotes of the app's TEE key (its F5 key) to want, the profile the platform staged on its data key for the
 // release: one per key that has exactly it staged and does not yet hold it on
 // every member. None for an app with no TEE keys, or a wasm app.
 func teeKeyPromoteOps(cmd *cobra.Command, env *Env, client *api.Client, appID, vid string, dir *api.VaultDirectory, audience, attTok string, want vault.AttestationProfile) ([]*approvalOp, error) {
@@ -78,7 +77,7 @@ func teeKeyPromoteOps(cmd *cobra.Command, env *Env, client *api.Client, appID, v
 				return nil, fmt.Errorf("read the vaults' identities: %w", err)
 			}
 		}
-		kind := teeKeyKind(appID, h)
+		kind := "F5 key"
 		ctxMap := withKeyType(display, kind)
 		var v2 *secrets.ApprovalV2
 		if binding != 0 {
@@ -124,24 +123,6 @@ func teeKeyPromoteOps(cmd *cobra.Command, env *Env, client *api.Client, appID, v
 		})
 	}
 	return ops, nil
-}
-
-// teeKeyKind names a TEE key for the card and the report.
-func teeKeyKind(appID, handle string) string {
-	if handle == "apps.privasys.org/"+hexID(appID)+"/f5/derive" {
-		return "F5 key"
-	}
-	return "anchor"
-}
-
-func hexID(appID string) string {
-	out := make([]byte, 0, 32)
-	for i := 0; i < len(appID); i++ {
-		if appID[i] != '-' {
-			out = append(out, appID[i]|0x20)
-		}
-	}
-	return string(out)
 }
 
 // promoteWithTeeKeys promotes the app's data key and its TEE keys on one

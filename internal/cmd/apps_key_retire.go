@@ -4,6 +4,8 @@
 package cmd
 
 import (
+	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 
 	"github.com/Privasys/cli/internal/api"
+	"github.com/Privasys/cli/internal/apptarget"
 	"github.com/Privasys/cli/internal/auth"
 	"github.com/Privasys/cli/internal/output"
 	"github.com/Privasys/cli/internal/secrets"
@@ -26,14 +29,13 @@ func f5DeriveHandle(appID string) string {
 }
 
 func newAppsKeyRetireReleaseCmd() *cobra.Command {
-	var handle, tee string
-	var yes, allTee bool
+	var tee string
+	var yes bool
 	cmd := &cobra.Command{
-		Use:   "retire-release <app> --tee <index|profile-digest> [--key <handle>]",
-		Short: "Remove an older release of the app from an F5 key or anchor",
-		Long: `Removes one enclave release from a key that follows the app's releases: the
-app's F5 derivation key (the default), or an anchor named with --key. Once it
-is gone, that release can no longer reach the key.
+		Use:   "retire-release <app> --tee <index|profile-digest>",
+		Short: "Remove an older release of the app from its F5 key",
+		Long: `Removes one enclave release from the app's F5 derivation key, which follows
+the app's releases. Once it is gone, that release can no longer reach the key.
 
 The command reads the key from every vault, lists its releases with each one's
 image (OID 4.2) and profile digest, and marks the one named by --tee: its index
@@ -47,10 +49,8 @@ release. If some have not, it says which, and running it again with the same
 --tee finishes the job: until enough vaults have removed it, the old release
 can still use the key.
 
-With --all-tee-keys, the release, named by its profile digest, is removed from
-every one of the app's TEE keys (its F5 key and anchors) on one card. That runs
-only once every key holds the release the app runs on every vault, and never
-removes that release.`,
+It runs only once the key holds the release the app runs on every vault, and
+never removes that release.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(tee) == "" {
@@ -68,26 +68,16 @@ removes that release.`,
 			if err != nil {
 				return err
 			}
-			if allTee {
-				if handle != "" {
-					return errors.New("--all-tee-keys and --key name different keys; give one")
-				}
-				return retireTeeKeys(cmd, env, client, appID, tee, yes)
-			}
-			if handle == "" {
-				handle = f5DeriveHandle(appID)
-			}
-			return retireRelease(cmd, env, client, handle, tee, yes)
+			return retireRelease(cmd, env, client, appID, tee, yes)
 		},
 	}
 	cmd.Flags().StringVar(&tee, "tee", "", "the release to remove: its index in the key's list, or its 64-hex profile digest")
-	cmd.Flags().StringVar(&handle, "key", "", "the key's handle (default: the app's F5 derivation key)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before asking for the approval")
-	cmd.Flags().BoolVar(&allTee, "all-tee-keys", false, "remove the release (named by its profile digest) from every one of the app's TEE keys, its F5 key and anchors, on one card")
 	return cmd
 }
 
-func retireRelease(cmd *cobra.Command, env *Env, client *api.Client, handle, tee string, yes bool) error {
+func retireRelease(cmd *cobra.Command, env *Env, client *api.Client, appID, tee string, yes bool) error {
+	handle := f5DeriveHandle(appID)
 	ctx, err := approvalProofContext(cmd)
 	if err != nil {
 		return err
@@ -111,6 +101,16 @@ func retireRelease(cmd *cobra.Command, env *Env, client *api.Client, handle, tee
 		fmt.Fprintf(errOut, "No vault of %s holds release %s of %s: it has been removed everywhere, or was never one of this key's.\n",
 			dir.Name, shortPD(strings.ToLower(strings.TrimSpace(tee))), handle)
 		return nil
+	}
+	running, err := runningImage(ctx, client, appID)
+	if err != nil {
+		return err
+	}
+	if err := holdsRunning(handle, running, home.members); err != nil {
+		return err
+	}
+	if plan.Release.Image == running {
+		return fmt.Errorf("release %s is the one the app runs; it is never removed", shortPD(plan.Release.Digest))
 	}
 	if err := output.Emit(env.Format, map[string]any{"handle": handle, "constellation": dir.Name, "retire": plan.Release.Digest, "releases": releaseRows(plan)},
 		func() output.Table {
@@ -186,6 +186,40 @@ func retireRelease(cmd *cobra.Command, env *Env, client *api.Client, handle, tee
 			strings.Join(still, ", "), plan.Release.Digest)
 	}
 	fmt.Fprintf(errOut, "Done: every vault of %s removed release %s from %s.\n", dir.Name, shortPD(plan.Release.Digest), handle)
+	return nil
+}
+
+// runningImage is the image (OID 4.2) of the release the app runs.
+func runningImage(ctx context.Context, client *api.Client, appID string) (string, error) {
+	app, err := client.GetApp(ctx, appID)
+	if err != nil {
+		return "", err
+	}
+	_, pin, err := apptarget.Resolve(ctx, client, app, appID)
+	if err != nil {
+		return "", fmt.Errorf("the release the app runs, which the key must hold first: %w", err)
+	}
+	return hex.EncodeToString(pin.CodeHash), nil
+}
+
+// holdsRunning refuses a retire before the release the app runs (OID 4.2
+// running) is held by the key on every member.
+func holdsRunning(handle, running string, members []secrets.MemberPolicy) error {
+	for _, m := range members {
+		rs, err := secrets.Releases(m.Raw)
+		if err != nil {
+			return fmt.Errorf("%s on %s: %w", handle, m.Endpoint, err)
+		}
+		found := false
+		for _, r := range rs {
+			if r.Image == running {
+				found = true
+			}
+		}
+		if !found {
+			return fmt.Errorf("%s on %s does not hold the release the app runs (image %s) yet: promote it first; nothing was retired", handle, m.Endpoint, shortPD(running))
+		}
+	}
 	return nil
 }
 

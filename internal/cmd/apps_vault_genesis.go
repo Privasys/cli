@@ -36,8 +36,8 @@ func newAppsVaultGenesisCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "vault-genesis <app>",
 		Short: "Approve the attribute verifier's first creation of its vault keys",
-		Long: `Before an attribute verifier creates its keys and anchors on the vaults for
-the first time, it waits for its owner's approval of a genesis statement: the
+		Long: `Before an attribute verifier creates its F5 key on the vaults for the
+first time, it waits for its owner's approval of a genesis statement: the
 keys it will create, the vault group exactly as it dialled it, and its own
 release. This command shows that statement and asks for the approval.
 

@@ -1595,8 +1595,8 @@ func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, 
 	if res, handled, serr := splitPromote(cmd, env, splitDir, audience, vaultTok, attTok, tgt.Handle, pendingID); handled {
 		return res, serr
 	}
-	// The app's TEE keys (its F5 key and anchors) staged for this release are
-	// promoted on the same card as its data key (promoteWithTeeKeys).
+	// The app's TEE key (its F5 key) staged for this release is promoted on
+	// the same card as its data key (promoteWithTeeKeys).
 	// A TEE key is promoted only to exactly the profile staged on the data key
 	// for this release, read here before anything is promoted.
 	var teeOps []*approvalOp
