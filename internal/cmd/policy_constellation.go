@@ -19,10 +19,11 @@ import (
 )
 
 // constellationBuildsLiveProduction says whether every production app
-// runtime reads the builds-only constellation. Until then a document carrying
-// "builds" fails delivery there (the runtimes refuse unknown members), so
-// approve pins nothing on production and carries the stored member as it is.
-const constellationBuildsLiveProduction = false
+// runtime reads the builds-only constellation: every production TDX and GPU
+// host runs a release carrying it (tdx-v0.2.178, tdx-gpu-v0.6.82). Before
+// that a document carrying "builds" failed delivery there (the runtimes
+// refuse unknown members).
+const constellationBuildsLiveProduction = true
 
 // constellationBuildsLiveOn says whether approve pins builds on the platform
 // at endpoint: the test platform's runtimes read them first, production's
@@ -50,7 +51,7 @@ type policyConstellation struct {
 }
 
 // errConstellationNotLive: no runtime reads the builds-only form yet.
-var errConstellationNotLive = errors.New("the vault builds an app's key may be loaded from cannot be set yet: the app runtimes do not read them")
+var errConstellationNotLive = errors.New("the vault builds an app's key may be loaded from cannot be set on this platform: its app runtimes are not known to read them")
 
 // maxAllowedBuilds bounds the builds approved ahead of a roll.
 const maxAllowedBuilds = 4

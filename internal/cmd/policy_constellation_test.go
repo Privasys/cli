@@ -254,32 +254,23 @@ func TestAllowBuilds(t *testing.T) {
 	}
 }
 
-// Approve pins nothing until every runtime reads the builds-only form, and
-// the flags that shape the pin are refused until then.
-func TestApprovePinsNothingUntilTheRuntimesReadBuilds(t *testing.T) {
-	if constellationBuildsLiveProduction {
-		t.Skip("live")
-	}
+// Approve pins builds only where the runtimes read the builds-only form, and
+// the flags that shape the pin are refused elsewhere.
+func TestApprovePinsOnlyWhereTheRuntimesReadBuilds(t *testing.T) {
 	prod, test, private := config.DefaultEndpoint, config.TestEndpoint, "https://cp.example.com"
 	if !config.IsProduction(prod) || !config.IsTestEndpoint(test) {
 		t.Fatal("the platform endpoints moved")
 	}
-	for _, ep := range []string{prod, private} {
-		if approvePinner(&Env{Cfg: &config.Configuration{Endpoint: ep}}, nil) != nil {
-			t.Fatalf("%s: a pinner before the runtimes read builds", ep)
+	for ep, live := range map[string]bool{prod: constellationBuildsLiveProduction, test: true, private: false} {
+		if got := approvePinner(&Env{Cfg: &config.Configuration{Endpoint: ep}}, nil) != nil; got != live {
+			t.Errorf("%s: pinner %v, want %v", ep, got, live)
 		}
 		for _, c := range []policyChange{{AllowBuilds: []string{"vault-v0.65.0"}}, {KeepConstellation: true}} {
-			if err := c.checkPin(ep); err != errConstellationNotLive {
+			err := c.checkPin(ep)
+			if live && err != nil || !live && err != errConstellationNotLive {
 				t.Errorf("%s %+v: %v", ep, c, err)
 			}
 		}
-	}
-	// The test platform's runtimes read builds first.
-	if approvePinner(&Env{Cfg: &config.Configuration{Endpoint: test}}, nil) == nil {
-		t.Fatal("no pinner on the test platform")
-	}
-	if err := (policyChange{AllowBuilds: []string{"vault-v0.65.0"}}).checkPin(test); err != nil {
-		t.Errorf("test platform: %v", err)
 	}
 	if err := (policyChange{AllowBuilds: []string{"x"}, KeepConstellation: true}).check(); err == nil || !strings.Contains(err.Error(), "cannot be used together") {
 		t.Errorf("both: %v", err)
