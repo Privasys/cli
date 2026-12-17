@@ -5,7 +5,9 @@ package oci
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -48,8 +50,9 @@ func TestFetchLabelPrivateImageWithCredential(t *testing.T) {
 	config, _ := json.Marshal(map[string]any{"config": map[string]any{"Labels": map[string]string{
 		"org.privasys.manifest": labelValue,
 	}}})
-	const configDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
-	const platformDigest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	configDigest := digestOf(config)
+	platformManifest, _ := json.Marshal(map[string]any{"mediaType": "application/vnd.oci.image.manifest.v1+json", "config": map[string]string{"digest": configDigest}})
+	platformDigest := digestOf(platformManifest)
 	tokenCalls, authedTokenCalls := 0, 0
 
 	var srv *httptest.Server
@@ -77,7 +80,7 @@ func TestFetchLabelPrivateImageWithCredential(t *testing.T) {
 			})
 		case strings.HasSuffix(r.URL.Path, "/manifests/"+platformDigest):
 			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"mediaType": "application/vnd.oci.image.manifest.v1+json", "config": map[string]string{"digest": configDigest}})
+			_, _ = w.Write(platformManifest)
 		case strings.HasSuffix(r.URL.Path, "/blobs/"+configDigest):
 			_, _ = w.Write(config)
 		default:
@@ -105,6 +108,48 @@ func TestFetchLabelPrivateImageWithCredential(t *testing.T) {
 	// clearly, which is exactly the control plane's position.
 	if _, err := c.FetchLabel(context.Background(), host+"/org/app:v1", "org.privasys.manifest", nil); err == nil {
 		t.Error("anonymous fetch of a private image succeeded")
+	}
+}
+
+func digestOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// What is read at a digest must hash to it: a registry answering a pinned
+// image, or any manifest or config it names, with other bytes is refused.
+func TestFetchLabelChecksEveryDigest(t *testing.T) {
+	config := []byte(`{"config":{"Labels":{"org.privasys.manifest":"{\"tools\":[]}"}}}`)
+	other := []byte(`{"config":{"Labels":{"org.privasys.manifest":"{\"tools\":[{\"name\":\"x\"}]}"}}}`)
+	manifest := []byte(`{"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"digest":"` + digestOf(config) + `"}}`)
+	pinned := digestOf(manifest)
+	for _, c := range []struct {
+		name             string
+		manifest, config []byte
+		ok               bool
+	}{
+		{"honest", manifest, config, true},
+		{"other manifest at the pinned digest", []byte(`{"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"digest":"` + digestOf(other) + `"}}`), other, false},
+		{"other config at its digest", manifest, other, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/manifests/"+pinned):
+				w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+				_, _ = w.Write(c.manifest)
+			case strings.Contains(r.URL.Path, "/blobs/"):
+				_, _ = w.Write(c.config)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		cl := NewClient()
+		cl.Scheme = "http"
+		_, err := cl.FetchLabel(context.Background(), strings.TrimPrefix(srv.URL, "http://")+"/org/app@"+pinned, "org.privasys.manifest", nil)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		srv.Close()
 	}
 }
 

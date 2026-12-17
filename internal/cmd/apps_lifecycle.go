@@ -2272,7 +2272,8 @@ func newAppsAPICmd() *cobra.Command {
 }
 
 func newAppsMcpCmd() *cobra.Command {
-	var detectToken, username, password, imageHost string
+	var detectToken, username, password, imageHost, version string
+	var removeNetwork bool
 	cmd := &cobra.Command{
 		Use:   "mcp <app>",
 		Short: "Show the app's MCP tool manifest",
@@ -2280,10 +2281,15 @@ func newAppsMcpCmd() *cobra.Command {
 
 For a PRIVATE image the control plane cannot read the manifest label itself.
 Pass --detect-with-token (or --username and --password) to read the
-org.privasys.manifest label off the app's pinned image with that pull
-credential and record it before showing it. ` + "`privasys registry add`" + ` does
-this too; use this form after shipping a new private image. The credential goes
-only to the registry you approve: you are asked, or name it with --image-host.`,
+org.privasys.manifest label off a version's own pinned image with that pull
+credential and record it on that version before showing it: the newest version,
+or the one --version names. The platform refuses to stage, promote or deploy a
+private image's version until its manifest is recorded. ` + "`privasys registry add`" + `
+does this too, for the newest version; use this form after shipping a new
+private image. The credential goes only to the registry you approve: you are
+asked, or name it with --image-host. If the version drops a network block the
+one before it declared, the platform refuses it unless you pass
+--remove-network.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
@@ -2302,13 +2308,21 @@ only to the registry you approve: you are asked, or name it with --image-host.`,
 			if username != "" && password == "" {
 				return fmt.Errorf("--username goes with --password")
 			}
+			if (version != "" || removeNetwork) && detectToken == "" && password == "" {
+				return fmt.Errorf("--version and --remove-network go with --detect-with-token (or --username and --password)")
+			}
 			if detectToken != "" || password != "" {
 				pass := password
 				if pass == "" {
 					pass = detectToken
 				}
-				if _, err := recordManifestFromImage(cmd, env, client, appID, username, pass, imageHost); err != nil {
+				rec := manifestRecord{version: version, removeNetwork: removeNetwork}
+				recorded, err := recordManifestFromImage(cmd, env, client, appID, rec, username, pass, imageHost)
+				if err != nil {
 					return err
+				}
+				if !recorded && !env.Quiet {
+					fmt.Fprintf(cmd.ErrOrStderr(), "note: nothing recorded: not a package app, or its image has no %s label\n", manifestLabel)
 				}
 			}
 			m, err := client.MCP(ctx, appID)
@@ -2323,6 +2337,8 @@ only to the registry you approve: you are asked, or name it with --image-host.`,
 	f.StringVar(&username, "username", "", "registry username (with --password), instead of --detect-with-token")
 	f.StringVar(&password, "password", "", "registry password (with --username), instead of --detect-with-token")
 	f.StringVar(&imageHost, "image-host", "", imageHostFlagDesc)
+	f.StringVar(&version, "version", "", "the version whose manifest to record: its id, semver or number (default: the newest)")
+	f.BoolVar(&removeNetwork, "remove-network", false, "agree that the version drops the network block the version before it declared")
 	return cmd
 }
 

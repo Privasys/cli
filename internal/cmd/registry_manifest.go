@@ -5,7 +5,9 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -54,45 +56,155 @@ func approveImageHost(cmd *cobra.Command, env *Env, image, imageHost string) err
 	return nil
 }
 
-// recordManifestFromImage reads the app manifest off the app's pinned private
-// image with the given pull credential and records it on the app through the
-// owner API. The control plane reads image labels anonymously by design and so
-// never sees the manifest of a private image: without this step a private
-// package app has no tools and no configure section in the portal, the CLI or
-// the MCP tools. Each version's surfaces are unaffected: the control plane
-// records those when it creates the version.
+// manifestRecord says which version's manifest to record, and whether the
+// owner asked to drop a network block the version before it declared.
+type manifestRecord struct {
+	version       string // its id, semver or number; "" is the newest
+	removeNetwork bool
+}
+
+// pickVersion finds the version ref names, by id, semver or number, or the
+// newest when ref is empty. A semver or number that names several is refused.
+func pickVersion(vs []map[string]interface{}, ref string) (map[string]interface{}, error) {
+	if len(vs) == 0 {
+		return nil, errors.New("the app has no versions")
+	}
+	if ref == "" {
+		id := api.NewestVersionID(vs)
+		if id == "" {
+			return nil, errors.New("the app's versions carry no version number: name the version with --version")
+		}
+		ref = id
+	}
+	var found []map[string]interface{}
+	for _, v := range vs {
+		if output.Str(v, "id") == ref {
+			return v, nil
+		}
+		if output.Str(v, "semver") == ref || output.Str(v, "version_number") == ref {
+			found = append(found, v)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return nil, fmt.Errorf("version %q not found", ref)
+	case 1:
+		return found[0], nil
+	}
+	return nil, fmt.Errorf("%d versions are %q: name one by its id", len(found), ref)
+}
+
+// versionPinnedImage is the image a container version runs: the repository its
+// container_image names, at the digest its measurement set records (or the
+// digest its container_image is pinned to). Never the app's container_image,
+// which keeps the image the app was created with.
+func versionPinnedImage(v map[string]interface{}) (image, digest string, err error) {
+	named := output.Str(v, "container_image")
+	if named == "" {
+		return "", "", errors.New("the version names no container image")
+	}
+	ref, err := oci.ParseRef(named)
+	if err != nil {
+		return "", "", fmt.Errorf("the version's image %s: %w", named, err)
+	}
+	if ms, ok := v["measurement_set"].(map[string]interface{}); ok {
+		digest = output.Str(ms, "image_digest")
+	}
+	switch {
+	case digest == "":
+		digest = ref.Digest
+	case ref.Digest != "" && ref.Digest != digest:
+		return "", "", fmt.Errorf("the version names the image %s but measured %s", named, digest)
+	}
+	if digest == "" {
+		return "", "", fmt.Errorf("the version's image %s is not pinned to a digest", named)
+	}
+	image = ref.Registry + "/" + ref.Repo + "@" + digest
+	if _, err := oci.ParseRef(image); err != nil {
+		return "", "", fmt.Errorf("the version's image: %w", err)
+	}
+	return image, digest, nil
+}
+
+// recordManifestFromImage reads the manifest label off a version's own pinned
+// private image with the given pull credential and records it on that version
+// through the owner API. The control plane reads image labels anonymously by
+// design and so never sees the manifest of a private image, and it refuses to
+// stage, promote or deploy a version whose manifest was not read. What is
+// recorded is bound to the version: the label is read at the version's digest
+// (the registry's content is checked against it), and that digest goes with
+// it as source_ref, which the control plane checks is the version's own.
 //
 // It returns (false, nil) when the app is not a package app or the image
 // carries no manifest label.
-func recordManifestFromImage(cmd *cobra.Command, env *Env, client *api.Client, appID, username, password, imageHost string) (bool, error) {
+func recordManifestFromImage(cmd *cobra.Command, env *Env, client *api.Client, appID string, rec manifestRecord, username, password, imageHost string) (bool, error) {
+	return recordManifestFromImageWith(cmd, env, client, appID, rec, username, password, imageHost, oci.NewClient())
+}
+
+// recordManifestFromImageWith is recordManifestFromImage reading the image
+// with reg.
+func recordManifestFromImageWith(cmd *cobra.Command, env *Env, client *api.Client, appID string, rec manifestRecord, username, password, imageHost string, reg *oci.Client) (bool, error) {
 	ctx := cmd.Context()
 	app, err := client.GetApp(ctx, appID)
 	if err != nil {
 		return false, err
 	}
-	image, _ := app["container_image"].(string)
-	if source, _ := app["source_type"].(string); image == "" || (source != "" && source != "package") {
+	if source, _ := app["source_type"].(string); source != "" && source != "package" {
 		return false, nil
+	}
+	vs, err := client.ListVersions(ctx, appID)
+	if err != nil {
+		return false, fmt.Errorf("the app's versions: %w", err)
+	}
+	v, err := pickVersion(vs, rec.version)
+	if err != nil {
+		return false, err
+	}
+	vid, label := output.Str(v, "id"), output.Str(v, "semver")
+	if label == "" {
+		label = vid
+	}
+	image, digest, err := versionPinnedImage(v)
+	if err != nil {
+		return false, fmt.Errorf("version %s: %w", label, err)
 	}
 	if err := approveImageHost(cmd, env, image, imageHost); err != nil {
 		return false, err
 	}
-	raw, err := oci.NewClient().FetchLabel(ctx, image, manifestLabel, &oci.Credential{Username: username, Password: password})
+	raw, err := reg.FetchLabel(ctx, image, manifestLabel, &oci.Credential{Username: username, Password: password})
 	if err != nil {
 		return false, fmt.Errorf("read %s from %s: %w", manifestLabel, image, err)
 	}
 	if len(raw) == 0 {
 		return false, nil
 	}
-	if _, err := client.SetMCP(ctx, appID, raw); err != nil {
-		return false, fmt.Errorf("record manifest: %w", err)
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return false, fmt.Errorf("the %s label of %s is not a JSON object", manifestLabel, image)
+	}
+	body := map[string]any{"manifest": raw, "source": "cli", "source_ref": digest}
+	if rec.removeNetwork {
+		body["remove_network"] = true
+	}
+	out, err := client.RecordVersionManifest(ctx, appID, vid, body)
+	if err != nil {
+		var se *api.StatusError
+		if errors.As(err, &se) && se.Status == http.StatusNotFound {
+			return false, fmt.Errorf("record the manifest of version %s: the platform does not record a version's manifest yet: %w", label, err)
+		}
+		return false, fmt.Errorf("record the manifest of version %s: %w", label, err)
 	}
 	if !env.Quiet {
 		var m struct {
 			Tools []json.RawMessage `json:"tools"`
 		}
 		_ = json.Unmarshal(raw, &m)
-		output.Success(cmd.ErrOrStderr(), "Recorded the app manifest from the private image (%d tools)", len(m.Tools))
+		src := output.Str(out, "manifest_source")
+		if src == "" {
+			src = output.Str(out, "source")
+		}
+		output.Success(cmd.ErrOrStderr(), "Recorded the manifest of version %s from %s (%d tools): source %s, %s, recorded by %s",
+			label, image, len(m.Tools), src, output.Str(out, "source_ref"), output.Str(out, "recorded_by"))
 	}
 	return true, nil
 }

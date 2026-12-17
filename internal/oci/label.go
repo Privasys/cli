@@ -13,7 +13,9 @@ package oci
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -134,6 +136,11 @@ func (c *Client) FetchLabel(ctx context.Context, image, label string, cred *Cred
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest: %w", err)
 	}
+	if ref.Digest != "" {
+		if err := checkDigest(body, ref.Digest); err != nil {
+			return nil, err
+		}
+	}
 	var top struct {
 		MediaType string `json:"mediaType"`
 		Config    struct {
@@ -176,6 +183,9 @@ func (c *Client) FetchLabel(ctx context.Context, image, label string, cred *Cred
 		if err != nil {
 			return nil, fmt.Errorf("fetch platform manifest: %w", err)
 		}
+		if err := checkDigest(body, chosen); err != nil {
+			return nil, err
+		}
 		top.Config.Digest = ""
 		if err := json.Unmarshal(body, &top); err != nil {
 			return nil, fmt.Errorf("decode platform manifest: %w", err)
@@ -187,6 +197,9 @@ func (c *Client) FetchLabel(ctx context.Context, image, label string, cred *Cred
 	cfg, _, err := s.get(ctx, base+"/blobs/"+top.Config.Digest, "application/vnd.oci.image.config.v1+json, application/vnd.docker.container.image.v1+json, application/octet-stream")
 	if err != nil {
 		return nil, fmt.Errorf("fetch config: %w", err)
+	}
+	if err := checkDigest(cfg, top.Config.Digest); err != nil {
+		return nil, err
 	}
 	var config struct {
 		Config struct {
@@ -201,6 +214,17 @@ func (c *Client) FetchLabel(ctx context.Context, image, label string, cred *Cred
 		return nil, nil
 	}
 	return DecodeLabel(val)
+}
+
+// checkDigest refuses content that does not hash to the digest it was asked
+// for: what is read at a digest is that digest's content or nothing, so a
+// label read off a pinned image is the label of exactly that image.
+func checkDigest(body []byte, digest string) error {
+	sum := sha256.Sum256(body)
+	if got := "sha256:" + hex.EncodeToString(sum[:]); got != digest {
+		return fmt.Errorf("the registry answered %s with content of digest %s", digest, got)
+	}
+	return nil
 }
 
 // DecodeLabel accepts a label value that is raw JSON or base64-encoded JSON.

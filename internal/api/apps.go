@@ -661,13 +661,14 @@ func (c *Client) GetVersion(ctx context.Context, id, versionID string) (map[stri
 	return out, nil
 }
 
-// SetMCP records an app's MCP manifest (its privasys.json) explicitly. The
-// control plane reads image labels anonymously and so cannot see the manifest
-// of a PRIVATE image; the owner's client, which holds the pull credential at
-// `registry add` time, reads the label and records it here. Owner-only.
-func (c *Client) SetMCP(ctx context.Context, id string, manifest json.RawMessage) (map[string]interface{}, error) {
+// RecordVersionManifest records the manifest the owner's client read off a
+// version's own pinned image (or, for a github version, its privasys.json at
+// the version's commit): body is {manifest, source, source_ref[,
+// remove_network]}. The control plane refuses a source_ref that is not the
+// version's own digest or commit. Owner-only.
+func (c *Client) RecordVersionManifest(ctx context.Context, id, versionID string, body map[string]any) (map[string]interface{}, error) {
 	var out map[string]interface{}
-	if err := c.do(ctx, http.MethodPatch, "/api/v1/apps/"+id+"/mcp", manifest, &out); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/api/v1/apps/"+id+"/versions/"+versionID+"/manifest", body, &out); err != nil {
 		return nil, err
 	}
 	return out, nil

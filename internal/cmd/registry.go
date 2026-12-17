@@ -117,7 +117,7 @@ it creates the version, from a manifest it can read itself.`,
 				if pass == "" {
 					pass = token
 				}
-				recorded, merr := recordManifestFromImage(cmd, env, client, appID, user, pass, imageHost)
+				recorded, merr := recordManifestFromImage(cmd, env, client, appID, manifestRecord{}, user, pass, imageHost)
 				switch {
 				case merr != nil:
 					fmt.Fprintf(cmd.ErrOrStderr(), "warning: the credential is stored, but the app manifest could not be read from the image: %v\n"+
