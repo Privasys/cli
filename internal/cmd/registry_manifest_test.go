@@ -234,3 +234,47 @@ func TestPickVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestStateAndNote(t *testing.T) {
+	for _, c := range []struct {
+		m           map[string]any
+		state, note string
+	}{
+		{map[string]any{"source": "read"}, "read", ""},
+		{map[string]any{"source": "cli"}, "from the CLI", ""},
+		{map[string]any{"source": "unread"}, "not read", "privasys apps mcp drive --detect-with-token … --version v2"},
+		{map[string]any{"source": "hand"}, "by hand", "by hand"},
+		{map[string]any{"source": "cli", "network_dropped": true}, "from the CLI, network dropped", "--remove-network"},
+		{nil, "", ""},
+	} {
+		if got := manifestState(c.m); got != c.state {
+			t.Errorf("%v: state %q", c.m, got)
+		}
+		n := manifestNote(c.m, "drive", "v2")
+		if (c.note == "") != (n == "") || !strings.Contains(n, c.note) {
+			t.Errorf("%v: note %q", c.m, n)
+		}
+	}
+}
+
+// Only container versions are asked about, and a platform without the route
+// is asked once.
+func TestVersionManifests(t *testing.T) {
+	for _, route := range []bool{true, false} {
+		asked := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked++
+			if !route {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"source": "unread"})
+		}))
+		vs := []map[string]any{{"id": "a", "app_type": "container"}, {"id": "b", "app_type": "wasm"}, {"id": "c", "app_type": "container"}}
+		got := versionManifests(context.Background(), api.New(srv.URL, "tok"), "app-1", vs)
+		srv.Close()
+		if route && (asked != 2 || len(got) != 2 || got["b"] != nil) || !route && (asked != 1 || len(got) != 0) {
+			t.Errorf("route %v: asked %d, got %v", route, asked, got)
+		}
+	}
+}

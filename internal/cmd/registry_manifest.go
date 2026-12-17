@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -207,4 +208,54 @@ func recordManifestFromImageWith(cmd *cobra.Command, env *Env, client *api.Clien
 			label, image, len(m.Tools), src, output.Str(out, "source_ref"), output.Str(out, "recorded_by"))
 	}
 	return true, nil
+}
+
+// manifestState is a version's manifest record in a word or two, for a table.
+func manifestState(m map[string]interface{}) string {
+	state := map[string]string{"read": "read", "cli": "from the CLI", "hand": "by hand", "legacy": "legacy", "none": "none", "unread": "not read"}[output.Str(m, "source")]
+	if b, _ := m["network_dropped"].(bool); b {
+		state += ", network dropped"
+	}
+	return strings.TrimPrefix(state, ", ")
+}
+
+// manifestNote tells the owner what a version's manifest record asks of them,
+// or "" when it asks nothing: the platform refuses to stage, promote or deploy
+// a version whose manifest was not read, and a dropped network block needs
+// their word.
+func manifestNote(m map[string]interface{}, app, version string) string {
+	var notes []string
+	switch output.Str(m, "source") {
+	case "unread":
+		notes = append(notes, fmt.Sprintf("not read: record it with `privasys apps mcp %s --detect-with-token … --version %s`", app, version))
+	case "hand":
+		notes = append(notes, "recorded by hand, not read off the image")
+	}
+	if b, _ := m["network_dropped"].(bool); b {
+		notes = append(notes, fmt.Sprintf("its network block was dropped: confirm with `privasys apps mcp %s --detect-with-token … --version %s --remove-network`, or record one that keeps it", app, version))
+	}
+	return strings.Join(notes, "; ")
+}
+
+// versionManifests reads the manifest record of each container version, for
+// the owner's view. A platform without the route answers 404 for the first,
+// and then none is asked for.
+func versionManifests(ctx context.Context, client *api.Client, appID string, vs []map[string]interface{}) map[string]map[string]interface{} {
+	out := map[string]map[string]interface{}{}
+	for _, v := range vs {
+		id := output.Str(v, "id")
+		if id == "" || output.Str(v, "app_type") != "container" {
+			continue
+		}
+		m, err := client.VersionManifest(ctx, appID, id)
+		if err != nil {
+			var se *api.StatusError
+			if errors.As(err, &se) && se.Status == http.StatusNotFound && len(out) == 0 {
+				return out
+			}
+			continue
+		}
+		out[id] = m
+	}
+	return out
 }

@@ -674,6 +674,17 @@ func (c *Client) RecordVersionManifest(ctx context.Context, id, versionID string
 	return out, nil
 }
 
+// VersionManifest reads how a version's manifest was recorded: {manifest,
+// source (read, cli, hand, legacy, none or unread), source_ref, recorded_by,
+// recorded_at, network_dropped}.
+func (c *Client) VersionManifest(ctx context.Context, id, versionID string) (map[string]interface{}, error) {
+	var out map[string]interface{}
+	if err := c.getJSON(ctx, "/api/v1/apps/"+id+"/versions/"+versionID+"/manifest", &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SetFederation registers a client's own upstream registration for a provider.
 // A certificate credential's reply carries the public certificate to upload.
 func (c *Client) SetFederation(ctx context.Context, clientID, provider string, body map[string]interface{}) (map[string]interface{}, error) {

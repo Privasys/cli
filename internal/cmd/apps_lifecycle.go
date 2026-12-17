@@ -1494,6 +1494,13 @@ key can be promoted BEFORE a host roll and the app comes back on its own at boot
 			if err != nil {
 				return err
 			}
+			// The platform refuses a version whose manifest was not read, or
+			// that drops a network block unconfirmed: say what to do about it.
+			if m, err := client.VersionManifest(cmd.Context(), appID, vid); err == nil {
+				if n := manifestNote(m, args[0], argOr(args, 1, vid)); n != "" {
+					fmt.Fprintf(cmd.ErrOrStderr(), "note: this version's manifest: %s\n", n)
+				}
+			}
 			// A version that adds routes served in the clear is staged only once
 			// an owner confirms them (surfaces.go); the platform asks, we relay.
 			res, err := withSurfacesConfirmation(cmd, env, client, appID, vid, confirmSurfaces, func() (map[string]interface{}, error) {

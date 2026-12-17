@@ -324,21 +324,40 @@ func newAppsVersionsListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.Emit(env.Format, vs, func() output.Table {
+			var manifests map[string]map[string]interface{}
+			var notes []string
+			if err := output.Emit(env.Format, vs, func() output.Table {
 				running := ""
 				if deps, err := client.ListDeployments(cmd.Context(), appID); err == nil {
 					running = output.Str(currentDeployment(deps), "version_id")
 				}
+				manifests = versionManifests(cmd.Context(), client, appID, vs)
 				rows := make([][]string, 0, len(vs))
 				for _, v := range vs {
 					id, status := output.Str(v, "id"), output.Str(v, "status")
 					if id != "" && id == running {
 						status = "running"
 					}
-					rows = append(rows, []string{versionName(v), status, output.Ago(output.Str(v, "created_at")), versionSource(v), id})
+					row := []string{versionName(v), status, output.Ago(output.Str(v, "created_at")), versionSource(v)}
+					if len(manifests) > 0 {
+						row = append(row, manifestState(manifests[id]))
+						if n := manifestNote(manifests[id], args[0], versionName(v)); n != "" {
+							notes = append(notes, versionName(v)+": manifest "+n)
+						}
+					}
+					rows = append(rows, append(row, id))
+				}
+				if len(manifests) > 0 {
+					return output.Table{Headers: []string{"VERSION", "STATUS", "CREATED", "SOURCE", "MANIFEST", "ID"}, Rows: rows}
 				}
 				return output.Table{Headers: []string{"VERSION", "STATUS", "CREATED", "SOURCE", "ID"}, Rows: rows}
-			})
+			}); err != nil {
+				return err
+			}
+			for _, n := range notes {
+				fmt.Fprintln(cmd.ErrOrStderr(), n)
+			}
+			return nil
 		},
 	}
 }
