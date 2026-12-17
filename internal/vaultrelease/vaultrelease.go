@@ -7,7 +7,10 @@
 package vaultrelease
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -230,16 +234,106 @@ type release struct {
 	} `json:"assets"`
 }
 
+// readReleases reads s's release list from GitHub on every run. The last list
+// is kept on disk with its ETag and asked for with If-None-Match: GitHub
+// answers 304 when it is unchanged, which costs none of the rate limit, and
+// only then is the kept copy used. A changed list (a release withdrawn, say)
+// comes back whole and replaces it; any other answer refuses, as without the
+// cache.
 func readReleases(ctx context.Context, s *Source) ([]release, error) {
-	var rels []release
-	body, err := releaseGet(ctx, s.releasesURL(), 4<<20)
+	u := s.releasesURL()
+	etag, kept := loadList(u)
+	body, newTag, unchanged, err := releaseGetIf(ctx, u, etag, 4<<20)
 	if err != nil {
 		return nil, fmt.Errorf("read the published vault releases: %w", err)
 	}
+	if unchanged {
+		if kept == nil {
+			return nil, fmt.Errorf("read the published vault releases: %s answered 304 to a request that named no copy", u)
+		}
+		body = kept
+	}
+	var rels []release
 	if err := json.Unmarshal(body, &rels); err != nil {
 		return nil, fmt.Errorf("read the published vault releases: %w", err)
 	}
+	if !unchanged {
+		storeList(u, newTag, body)
+	}
 	return rels, nil
+}
+
+// listCacheDir is where release lists are kept, one file per list; a test
+// points it elsewhere.
+var listCacheDir = func() (string, error) {
+	d, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, "privasys", "vault-releases"), nil
+}
+
+// etagForm is the ETag a kept list may carry: a quoted, printable, bounded
+// value, weak or strong.
+var etagForm = regexp.MustCompile(`^(W/)?"[\x21\x23-\x7e]{0,200}"$`)
+
+func listCacheFile(u string) (string, error) {
+	dir, err := listCacheDir()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(u))
+	return filepath.Join(dir, hex.EncodeToString(sum[:16])+".json"), nil
+}
+
+// loadList is the kept copy of the list at u and its ETag: its first line is
+// the ETag, the rest the list as GitHub sent it. A copy that is unreadable,
+// carries a malformed ETag or does not parse as a release list is removed,
+// and the list is fetched whole.
+func loadList(u string) (string, []byte) {
+	path, err := listCacheFile(u)
+	if err != nil {
+		return "", nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", nil
+	}
+	line, body, ok := bytes.Cut(raw, []byte("\n"))
+	var rels []release
+	if !ok || !etagForm.Match(line) || json.Unmarshal(body, &rels) != nil {
+		_ = os.Remove(path)
+		return "", nil
+	}
+	return string(line), body
+}
+
+// storeList keeps the list at u with its ETag, written whole or not at all
+// (a temporary file renamed over the old one), readable by this user only.
+// A list without a usable ETag removes the kept copy. Failing to keep it costs
+// only the next run's quota.
+func storeList(u, etag string, body []byte) {
+	path, err := listCacheFile(u)
+	if err != nil {
+		return
+	}
+	if !etagForm.MatchString(etag) {
+		_ = os.Remove(path)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".list-*")
+	if err != nil {
+		return
+	}
+	tmp := f.Name()
+	_, werr := f.Write(append([]byte(etag+"\n"), body...))
+	cerr := f.Close()
+	if werr != nil || cerr != nil || os.Chmod(tmp, 0o600) != nil || os.Rename(tmp, path) != nil {
+		_ = os.Remove(tmp)
+	}
 }
 
 // published reads the releases for the one built as want.
@@ -350,23 +444,40 @@ var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // goes to api.github.com only, never on an asset download (github.com and the
 // hosts it redirects to), and is never printed.
 func releaseGet(ctx context.Context, u string, max int64) ([]byte, error) {
+	body, _, _, err := releaseGetIf(ctx, u, "", max)
+	return body, err
+}
+
+// releaseGetIf is releaseGet asking with If-None-Match when etag is set: it
+// gives the body and ETag of a 200, or unchanged on a 304, and refuses any
+// other answer.
+func releaseGetIf(ctx context.Context, u, etag string, max int64) (body []byte, newTag string, unchanged bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
 	if tok := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); tok != "" && isAPIHost(req.URL) {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := releaseHTTP.Do(req)
 	if err != nil {
-		return nil, redact(err)
+		return nil, "", false, redact(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s answered %s", u, resp.Status)
+	switch {
+	case resp.StatusCode == http.StatusNotModified && etag != "":
+		return nil, "", true, nil
+	case resp.StatusCode == http.StatusOK:
+		body, err = io.ReadAll(io.LimitReader(resp.Body, max))
+		return body, resp.Header.Get("ETag"), false, err
+	case isAPIHost(req.URL) && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) && resp.Header.Get("X-RateLimit-Remaining") == "0":
+		return nil, "", false, fmt.Errorf("%s answered %s: GitHub's rate limit for this network is spent; retry later, or set GITHUB_TOKEN to a fine-grained token with no permissions (public read only), never a gh login token", u, resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, max))
+	return nil, "", false, fmt.Errorf("%s answered %s", u, resp.Status)
 }
 
 func isAPIHost(u *url.URL) bool {
