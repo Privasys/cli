@@ -580,8 +580,25 @@ func promoteV2(ctx context.Context, issuer, audience string, t secrets.KeyTarget
 	if err != nil || binding != 2 {
 		return nil, err
 	}
+	shown, err := readPromoteProfiles(ctx, issuer, audience, t, digest, display)
+	if err != nil {
+		return nil, err
+	}
 	return &secrets.ApprovalV2{Operation: vault.BindPromote, Handle: t.Handle, Target: digest,
-		PolicyVersion: policyVersion, Identities: ids, Audience: audience, Context: display}, nil
+		PolicyVersion: policyVersion, Identities: ids, Audience: audience, Context: shown}, nil
+}
+
+// readPromoteProfiles is display with the profile a promote of digest
+// approves and the key's live enclaves, read from its vaults
+// (secrets.ReadPromoteProfiles), for the approver's wallet. Tests replace it.
+var readPromoteProfiles = func(ctx context.Context, issuer, audience string, t secrets.KeyTarget, digest string, display map[string]string) (map[string]string, error) {
+	t.Bearer, _ = auth.VaultTokenFor(ctx, issuer, audience)
+	t.AttToken, _ = auth.AccessTokenForAudience(ctx, issuer, "attestation-server")
+	target, policy, err := secrets.ReadPromoteProfiles(ctx, t, digest)
+	if err != nil {
+		return nil, err
+	}
+	return secrets.WithPromoteProfiles(display, target, policy)
 }
 
 // v2Group says whether ops (one group) are approved on binding v2.

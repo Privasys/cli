@@ -90,8 +90,14 @@ func teeKeyPromoteOps(cmd *cobra.Command, env *Env, client *api.Client, appID, v
 		ctxMap := withKeyType(display, kind)
 		var v2 *secrets.ApprovalV2
 		if binding != 0 {
+			// The wallet is shown the profile and the key's live enclaves,
+			// from the first member read.
+			shown, err := secrets.WithPromoteProfiles(ctxMap, *want, states[0].Raw)
+			if err != nil {
+				return nil, err
+			}
 			v2 = &secrets.ApprovalV2{Operation: vault.BindPromote, Handle: h, Target: plan.Digest,
-				PolicyVersion: uint64(plan.Version), Identities: ids, Audience: audience, Context: ctxMap}
+				PolicyVersion: uint64(plan.Version), Identities: ids, Audience: audience, Context: shown}
 		}
 		plan, memberIDs := plan, secrets.MemberIDs(ids)
 		ops = append(ops, &approvalOp{

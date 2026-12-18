@@ -1682,6 +1682,15 @@ func promoteDataKey(cmd *cobra.Command, env *Env, client *api.Client, appID, vid
 	// the app's friendly name and the target version/source — instead of only a
 	// hex digest. Best-effort: a lookup failure just omits that hint.
 	actx := promoteApprovalContext(ctx, client, appID, vid)
+	// What the approver's wallet checks the digest against, read from the
+	// vaults.
+	staged, policy, err := secrets.ReadPromoteProfiles(ctx, target, digest)
+	if err != nil {
+		return nil, err
+	}
+	if actx, err = secrets.WithPromoteProfiles(actx, staged, policy); err != nil {
+		return nil, err
+	}
 	a := secrets.ApprovalV2{
 		Operation: vault.BindPromote, Handle: tgt.Handle, Target: digest, PolicyVersion: uint64(policyVersion),
 		Identities: ids, Audience: audience, Context: actx, PendingID: uint32(pendingID),

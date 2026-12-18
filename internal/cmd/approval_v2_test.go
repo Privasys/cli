@@ -36,6 +36,11 @@ func onV2(t *testing.T, handles ...string) {
 		return 0, nil, nil
 	}
 	t.Cleanup(func() { readKeyApproval = prev })
+	prevProfiles := readPromoteProfiles
+	readPromoteProfiles = func(_ context.Context, _, _ string, _ secrets.KeyTarget, _ string, display map[string]string) (map[string]string, error) {
+		return display, nil
+	}
+	t.Cleanup(func() { readPromoteProfiles = prevProfiles })
 }
 
 func TestAKeyWithAStepUpIsPreparedForV2(t *testing.T) {

@@ -43,6 +43,15 @@ func splitPromote(cmd *cobra.Command, env *Env, dir *api.VaultDirectory, audienc
 		"vault":   plan.Lagging,
 	}
 	actx = withCardName(actx, "key "+handle)
+	// The wallet is shown the lagging vault's staged profile and its live
+	// enclaves.
+	for _, s := range states {
+		if s.Endpoint == plan.Lagging && s.Pending != nil {
+			if actx, err = secrets.WithPromoteProfiles(actx, *s.Pending, plan.Current); err != nil {
+				return nil, true, err
+			}
+		}
+	}
 	appr, err := promoteRuleApproval(cmd, env, dir, audience, vaultTok, attTok, handle, plan.Current, "promoted",
 		func(ids []secrets.PinnedIdentity) (secrets.ApprovalV2, error) {
 			return secrets.SplitPromoteApproval(handle, plan, uint32(pendingID), ids, audience, actx)
