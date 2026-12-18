@@ -18,10 +18,11 @@ import (
 	"github.com/Privasys/cli/internal/secrets"
 )
 
-// teeKeyPromoteOps are the promotes of the app's TEE key (its F5 key) to want, the profile the platform staged on its data key for the
-// release: one per key that has exactly it staged and does not yet hold it on
-// every member. None for an app with no TEE keys, or a wasm app.
-func teeKeyPromoteOps(cmd *cobra.Command, env *Env, client *api.Client, appID, vid string, dir *api.VaultDirectory, audience, attTok string, want vault.AttestationProfile) ([]*approvalOp, error) {
+// teeKeyPromoteOps are the promotes of the app's TEE key (its F5 key) to the
+// profile pick gives for it: one per key that has exactly that profile staged
+// and does not yet hold it on every member. pick gives nil for a key with
+// nothing to promote. None for an app with no TEE keys, or a wasm app.
+func teeKeyPromoteOps(cmd *cobra.Command, env *Env, client *api.Client, appID, vid string, dir *api.VaultDirectory, audience, attTok string, pick teeKeyTarget) ([]*approvalOp, error) {
 	ctx := cmd.Context()
 	app, err := client.GetApp(ctx, appID)
 	if err != nil {
@@ -46,7 +47,14 @@ func teeKeyPromoteOps(cmd *cobra.Command, env *Env, client *api.Client, appID, v
 		if err != nil {
 			return nil, err
 		}
-		plan, err := secrets.PlanTeeKeyPromote(h, want, states)
+		want, err := pick(h, states)
+		if err != nil {
+			return nil, err
+		}
+		if want == nil {
+			continue
+		}
+		plan, err := secrets.PlanTeeKeyPromote(h, *want, states)
 		if err != nil {
 			return nil, err
 		}
@@ -125,6 +133,104 @@ func teeKeyPromoteOps(cmd *cobra.Command, env *Env, client *api.Client, appID, v
 	return ops, nil
 }
 
+// teeKeyTarget gives the profile a TEE key is promoted to, from its state on
+// every member, or nil for none.
+type teeKeyTarget func(handle string, states []secrets.TeeKeyState) (*vault.AttestationProfile, error)
+
+// stagedOnDataKey promotes every TEE key to want, the profile staged on the
+// data key for the release.
+func stagedOnDataKey(want vault.AttestationProfile) teeKeyTarget {
+	return func(string, []secrets.TeeKeyState) (*vault.AttestationProfile, error) { return &want, nil }
+}
+
+// liveOnDataKey promotes each TEE key to its own staged profile when that is
+// one its data key holds live on every member (secrets.LiveTeeKeyTarget), and
+// keeps what it chose in chosen, for the owner to see.
+func liveOnDataKey(dataKey []secrets.MemberPolicy, chosen map[string]vault.AttestationProfile) teeKeyTarget {
+	return func(h string, states []secrets.TeeKeyState) (*vault.AttestationProfile, error) {
+		want, ok, err := secrets.LiveTeeKeyTarget(h, dataKey, states)
+		if err != nil || !ok {
+			return nil, err
+		}
+		if chosen != nil {
+			chosen[h] = want
+		}
+		return &want, nil
+	}
+}
+
+// promoteTeeKeysToLive promotes the app's TEE keys alone, when its data key
+// holds nothing staged as pendingID: the release was promoted on the data key
+// without them (enclaves promote-release promotes data keys only). Each TEE
+// key's own staged profile is promoted only when it is one the data key holds
+// live on every member; anything else is refused. The owner approves the TEE
+// keys on their own card, as on any promote.
+func promoteTeeKeysToLive(cmd *cobra.Command, env *Env, client *api.Client, appID, vid string, pendingID int,
+	dir *api.VaultDirectory, audience, attTok, dataHandle string, dataKey []secrets.TeeKeyState) (map[string]interface{}, error) {
+	ctx := cmd.Context()
+	out := cmd.ErrOrStderr()
+	policies := make([]secrets.MemberPolicy, 0, len(dataKey))
+	for _, s := range dataKey {
+		policies = append(policies, secrets.MemberPolicy{Endpoint: s.Endpoint, Version: s.Version, Raw: s.Raw})
+	}
+	chosen := map[string]vault.AttestationProfile{}
+	ops, err := teeKeyPromoteOps(cmd, env, client, appID, vid, dir, audience, attTok, liveOnDataKey(policies, chosen))
+	if err != nil {
+		return nil, err
+	}
+	if len(ops) == 0 {
+		return nil, fmt.Errorf("pending profile #%d not found on the data key, and none of its TEE keys has a build of its own to promote; stage the measurement first", pendingID)
+	}
+	fmt.Fprintf(out, "The data key holds no staged build #%d: its release was promoted already. Its TEE keys get their own staged build, which the data key holds live:\n", pendingID)
+	for _, op := range ops {
+		b, _ := json.MarshalIndent(chosen[op.Handle], "    ", "  ")
+		fmt.Fprintf(out, "  %-8s %s (policy v%d), digest %s:\n    %s\n", op.Kind, op.Handle, op.PolicyVersion, op.MeasurementDigest, b)
+	}
+	run := &approvalRun{
+		Label:  "Promote the TEE keys of " + appFriendlyName(ctx, client, appID),
+		Issuer: env.Cfg.Issuer,
+		Targets: []approvalTarget{{Name: "TEE keys", Prepare: func(ctx context.Context) ([]*approvalOp, error) {
+			// Read again, the data key too: what is approved is what the
+			// vaults hold now, and must still be what was shown.
+			tok, err := auth.VaultTokenFor(ctx, env.Cfg.Issuer, audience)
+			if err != nil {
+				return nil, err
+			}
+			now, err := secrets.ReadMemberPolicies(ctx, dir, tok, attTok, dataHandle)
+			if err != nil {
+				return nil, err
+			}
+			again := map[string]vault.AttestationProfile{}
+			ops, err := teeKeyPromoteOps(cmd, env, client, appID, vid, dir, audience, attTok, liveOnDataKey(now, again))
+			if err != nil {
+				return nil, err
+			}
+			for _, op := range ops {
+				was, ok := chosen[op.Handle]
+				if !ok || vault.ProfileBindingDigest(was) != vault.ProfileBindingDigest(again[op.Handle]) {
+					return nil, fmt.Errorf("%s changed since it was shown; nothing was promoted", op.Handle)
+				}
+			}
+			return ops, nil
+		}}},
+		Bearer: func(ctx context.Context) (string, error) { return auth.AccessToken(ctx, env.Cfg.Issuer) },
+		Refresh: func(ctx context.Context) error {
+			tok, err := auth.AccessToken(ctx, env.Cfg.Issuer)
+			if err == nil {
+				client.Token = tok
+			}
+			return err
+		},
+		Ask:  func(prompt string) (bool, error) { return confirm(cmd, env, prompt) },
+		Open: secrets.OpenBrowser,
+		Out:  out,
+	}
+	if err := run.Run(ctx); err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{"data_key": "promoted already", "tee_keys": len(ops)}, nil
+}
+
 // promoteWithTeeKeys promotes the app's data key and its TEE keys on one
 // card. A data key whose rule asks for more than the owner's step-up (a
 // security key, a wallet holder, an owner at a provider) keeps its own path,
@@ -145,7 +251,7 @@ func promoteWithTeeKeys(cmd *cobra.Command, env *Env, client *api.Client, appID,
 	dir := &api.VaultDirectory{Endpoints: tgt.Endpoints, MRENCLAVE: tgt.MRENCLAVE, AttestationServer: tgt.AttestationServer, OIDCAudience: tgt.OIDCAudience}
 	attTok := target.AttToken
 	tee := func(ctx context.Context) ([]*approvalOp, error) {
-		return teeKeyPromoteOps(cmd, env, client, appID, vid, dir, audience, attTok, want)
+		return teeKeyPromoteOps(cmd, env, client, appID, vid, dir, audience, attTok, stagedOnDataKey(want))
 	}
 	var result map[string]interface{}
 	var targets []approvalTarget

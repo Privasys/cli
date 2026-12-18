@@ -100,6 +100,50 @@ func TestPlanTeeKeyPromoteNeedsTheDataKeysProfile(t *testing.T) {
 	}
 }
 
+// With the data key's release already promoted, a TEE key's staged profile is
+// promoted only when every member of the data key holds it live, byte for
+// byte; anything else staged on the TEE key refuses.
+func TestLiveTeeKeyTarget(t *testing.T) {
+	anyTee := vault.RefAnyTee()
+	both := retirePolicy(t, anyTee, "old", "new")
+	old := retirePolicy(t, anyTee, "old")
+	data := []MemberPolicy{rmember("a", 9, both), rmember("b", 9, both)}
+	st := func(ep string, p ...vault.PendingProfile) TeeKeyState {
+		return TeeKeyState{Endpoint: ep, Version: 4, Raw: old, Pending: p}
+	}
+
+	want, ok, err := LiveTeeKeyTarget("h", data, []TeeKeyState{st("a", pending(3, "new")), st("b", pending(5, "new"))})
+	if err != nil || !ok || imageOf(want) != "new" {
+		t.Fatalf("live: %v %v %v", imageOf(want), ok, err)
+	}
+	// The plan then promotes each member's own staged id.
+	if p, err := PlanTeeKeyPromote("h", want, []TeeKeyState{st("a", pending(3, "new")), st("b", pending(5, "new"))}); err != nil || p.Pending["a"] != 3 || p.Pending["b"] != 5 {
+		t.Fatalf("plan: %+v %v", p, err)
+	}
+	// Nothing staged: nothing to do.
+	if _, ok, err := LiveTeeKeyTarget("h", data, []TeeKeyState{st("a"), st("b")}); ok || err != nil {
+		t.Fatalf("nothing staged: %v %v", ok, err)
+	}
+	near := retireProfile("new")
+	near.Name = "renamed"
+	refused := map[string]struct {
+		data   []MemberPolicy
+		states []TeeKeyState
+	}{
+		"not live on the data key":  {data, []TeeKeyState{st("a", pending(3, "next"))}},
+		"live on one member only":   {[]MemberPolicy{rmember("a", 9, both), rmember("b", 8, old)}, []TeeKeyState{st("a", pending(3, "new"))}},
+		"same image, other profile": {data, []TeeKeyState{st("a", vault.PendingProfile{ID: 3, Profile: near})}},
+		"one live, one not":         {data, []TeeKeyState{st("a", pending(3, "new"), pending(4, "next"))}},
+		"two live builds":           {data, []TeeKeyState{st("a", pending(3, "new"), pending(4, "old"))}},
+		"no data key":               {nil, []TeeKeyState{st("a", pending(3, "new"))}},
+	}
+	for name, c := range refused {
+		if _, _, err := LiveTeeKeyTarget("h", c.data, c.states); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func TestSameStagedProfile(t *testing.T) {
 	a, b := retireProfile("new"), retireProfile("new")
 	if p, err := SameStagedProfile([]vault.AttestationProfile{a, b}, 3); err != nil || imageOf(p) != "new" {

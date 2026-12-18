@@ -1613,12 +1613,17 @@ func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, 
 		if want, werr = secrets.SameStagedProfile(held, uint32(pendingID)); werr != nil {
 			return nil, werr
 		}
-		if teeOps, err = teeKeyPromoteOps(cmd, env, client, appID, vid, splitDir, audience, attTok, want); err != nil {
+		if teeOps, err = teeKeyPromoteOps(cmd, env, client, appID, vid, splitDir, audience, attTok, stagedOnDataKey(want)); err != nil {
 			return nil, err
 		}
 		if len(teeOps) > 0 {
 			showTeeKeyRelease(cmd.ErrOrStderr(), want, teeOps)
 		}
+	} else if states, serr := secrets.ReadTeeKeyStates(ctx, splitDir, vaultTok, attTok, tgt.Handle); serr == nil && noneStaged(states, pendingID) {
+		// The data key holds nothing staged as pendingID on any member: its
+		// release was promoted without its TEE keys. They follow it, each to
+		// its own staged build, only one the data key holds live.
+		return promoteTeeKeysToLive(cmd, env, client, appID, vid, pendingID, splitDir, audience, attTok, tgt.Handle, states)
 	}
 	dataKey := func() (map[string]interface{}, error) {
 		return promoteDataKey(cmd, env, client, appID, vid, pendingID, tgt, audience, vaultTok, attTok, target)
@@ -1627,6 +1632,21 @@ func promoteWithStepUp(cmd *cobra.Command, env *Env, client *api.Client, appID, 
 		return promoteWithTeeKeys(cmd, env, client, appID, vid, pendingID, tgt, audience, target, want, teeOps, dataKey)
 	}
 	return dataKey()
+}
+
+// noneStaged says no member of a key holds pendingID staged.
+func noneStaged(states []secrets.TeeKeyState, pendingID int) bool {
+	if len(states) == 0 {
+		return false
+	}
+	for _, s := range states {
+		for _, p := range s.Pending {
+			if p.ID == uint32(pendingID) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // promoteDataKey promotes the app's data key alone, with whatever approval

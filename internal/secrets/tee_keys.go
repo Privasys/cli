@@ -181,6 +181,58 @@ func PlanTeeKeyPromote(handle string, want vault.AttestationProfile, states []Te
 	return p, nil
 }
 
+// LiveTeeKeyTarget is the profile a TEE key is promoted to when its data key
+// holds nothing staged: the release was promoted on the data key alone, and
+// the TEE key's own staged profile follows it. A staged profile qualifies only
+// when it is, byte for byte, an enclave every member of the data key holds
+// live (dataKey, the data key's policy on each member): a TEE key never gets
+// a profile its data key does not hold. Any staged profile of the TEE key
+// that does not qualify refuses the whole promote, as do two different ones
+// that do. ok is false when the TEE key has nothing staged.
+func LiveTeeKeyTarget(handle string, dataKey []MemberPolicy, states []TeeKeyState) (want vault.AttestationProfile, ok bool, err error) {
+	if len(dataKey) == 0 {
+		return vault.AttestationProfile{}, false, errors.New("no vault holds the app's data key")
+	}
+	// The data key's live enclaves held alike on every member.
+	live := map[string]int{}
+	for _, m := range dataKey {
+		rs, err := Releases(m.Raw)
+		if err != nil {
+			return vault.AttestationProfile{}, false, fmt.Errorf("the data key on %s: %w", m.Endpoint, err)
+		}
+		seen := map[string]bool{}
+		for _, r := range rs {
+			b, err := json.Marshal(r.Profile)
+			if err != nil {
+				return vault.AttestationProfile{}, false, err
+			}
+			if !seen[string(b)] {
+				seen[string(b)] = true
+				live[string(b)]++
+			}
+		}
+	}
+	var chosen string
+	for _, s := range states {
+		for _, pp := range s.Pending {
+			b, err := json.Marshal(pp.Profile)
+			if err != nil {
+				return vault.AttestationProfile{}, false, err
+			}
+			switch {
+			case live[string(b)] != len(dataKey):
+				return vault.AttestationProfile{}, false, fmt.Errorf("%s on %s has staged build #%d (digest %s), which the app's data key does not hold on every vault; nothing was promoted",
+					handle, s.Endpoint, pp.ID, vault.ProfileBindingDigest(pp.Profile))
+			case chosen == "":
+				chosen, want = string(b), pp.Profile
+			case chosen != string(b):
+				return vault.AttestationProfile{}, false, fmt.Errorf("%s has two different staged builds its data key holds; nothing was promoted", handle)
+			}
+		}
+	}
+	return want, chosen != "", nil
+}
+
 // SameStagedProfile is the one profile every member holds staged as
 // pendingID for the data key, or an error when they differ.
 func SameStagedProfile(held []vault.AttestationProfile, pendingID uint32) (vault.AttestationProfile, error) {

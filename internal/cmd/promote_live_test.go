@@ -1,0 +1,39 @@
+// Copyright (c) Privasys. All rights reserved.
+// Licensed under the GNU Affero General Public License v3.0.
+
+package cmd
+
+import (
+	"testing"
+
+	"github.com/Privasys/enclave-vaults-client/go/vault"
+
+	"github.com/Privasys/cli/internal/secrets"
+)
+
+// The TEE keys follow a release promoted without them only when no member of
+// the data key holds the id staged; a member that does keeps the ordinary
+// promote.
+func TestNoneStaged(t *testing.T) {
+	st := func(ids ...uint32) secrets.TeeKeyState {
+		var p []vault.PendingProfile
+		for _, id := range ids {
+			p = append(p, vault.PendingProfile{ID: id})
+		}
+		return secrets.TeeKeyState{Pending: p}
+	}
+	for name, c := range map[string]struct {
+		states []secrets.TeeKeyState
+		want   bool
+	}{
+		"nothing staged":       {[]secrets.TeeKeyState{st(), st()}, true},
+		"other ids staged":     {[]secrets.TeeKeyState{st(1), st(2)}, true},
+		"staged on one member": {[]secrets.TeeKeyState{st(), st(3)}, false},
+		"staged on all":        {[]secrets.TeeKeyState{st(3), st(3)}, false},
+		"no members":           {nil, false},
+	} {
+		if got := noneStaged(c.states, 3); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
