@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -146,17 +147,39 @@ func stagedOnDataKey(want vault.AttestationProfile) teeKeyTarget {
 // liveOnDataKey promotes each TEE key to its own staged profile when that is
 // one its data key holds live on every member (secrets.LiveTeeKeyTarget), and
 // keeps what it chose in chosen, for the owner to see.
-func liveOnDataKey(dataKey []secrets.MemberPolicy, chosen map[string]vault.AttestationProfile) teeKeyTarget {
+func liveOnDataKey(dataKey []secrets.MemberPolicy, chosen map[string]liveChoice) teeKeyTarget {
 	return func(h string, states []secrets.TeeKeyState) (*vault.AttestationProfile, error) {
 		want, ok, err := secrets.LiveTeeKeyTarget(h, dataKey, states)
 		if err != nil || !ok {
 			return nil, err
 		}
 		if chosen != nil {
-			chosen[h] = want
+			chosen[h] = liveChoice{Profile: want, Staged: stagedIDs(want, states)}
 		}
 		return &want, nil
 	}
+}
+
+// liveChoice is what a TEE key is promoted to, and the id it is staged as on
+// each member that has it staged.
+type liveChoice struct {
+	Profile vault.AttestationProfile
+	Staged  string
+}
+
+// stagedIDs names, per member, the staged id holding want: a TEE key's own
+// ids, which need not be the --pending given.
+func stagedIDs(want vault.AttestationProfile, states []secrets.TeeKeyState) string {
+	w, _ := json.Marshal(want)
+	var parts []string
+	for _, s := range states {
+		for _, p := range s.Pending {
+			if b, _ := json.Marshal(p.Profile); string(b) == string(w) {
+				parts = append(parts, fmt.Sprintf("#%d on %s", p.ID, s.Endpoint))
+			}
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // promoteTeeKeysToLive promotes the app's TEE keys alone, when its data key
@@ -173,7 +196,7 @@ func promoteTeeKeysToLive(cmd *cobra.Command, env *Env, client *api.Client, appI
 	for _, s := range dataKey {
 		policies = append(policies, secrets.MemberPolicy{Endpoint: s.Endpoint, Version: s.Version, Raw: s.Raw})
 	}
-	chosen := map[string]vault.AttestationProfile{}
+	chosen := map[string]liveChoice{}
 	ops, err := teeKeyPromoteOps(cmd, env, client, appID, vid, dir, audience, attTok, liveOnDataKey(policies, chosen))
 	if err != nil {
 		return nil, err
@@ -181,10 +204,11 @@ func promoteTeeKeysToLive(cmd *cobra.Command, env *Env, client *api.Client, appI
 	if len(ops) == 0 {
 		return nil, fmt.Errorf("pending profile #%d not found on the data key, and none of its TEE keys has a build of its own to promote; stage the measurement first", pendingID)
 	}
-	fmt.Fprintf(out, "The data key holds no staged build #%d: its release was promoted already. Its TEE keys get their own staged build, which the data key holds live:\n", pendingID)
+	fmt.Fprintf(out, "The data key holds no staged build #%d: its release was promoted already. Its TEE keys get their own staged build, which the data key holds live (their own ids, which need not be #%d):\n", pendingID, pendingID)
 	for _, op := range ops {
-		b, _ := json.MarshalIndent(chosen[op.Handle], "    ", "  ")
-		fmt.Fprintf(out, "  %-8s %s (policy v%d), digest %s:\n    %s\n", op.Kind, op.Handle, op.PolicyVersion, op.MeasurementDigest, b)
+		c := chosen[op.Handle]
+		b, _ := json.MarshalIndent(c.Profile, "    ", "  ")
+		fmt.Fprintf(out, "  %-8s %s (policy v%d): promoting staged %s, digest %s:\n    %s\n", op.Kind, op.Handle, op.PolicyVersion, c.Staged, op.MeasurementDigest, b)
 	}
 	run := &approvalRun{
 		Label:  "Promote the TEE keys of " + appFriendlyName(ctx, client, appID),
@@ -200,14 +224,16 @@ func promoteTeeKeysToLive(cmd *cobra.Command, env *Env, client *api.Client, appI
 			if err != nil {
 				return nil, err
 			}
-			again := map[string]vault.AttestationProfile{}
+			again := map[string]liveChoice{}
 			ops, err := teeKeyPromoteOps(cmd, env, client, appID, vid, dir, audience, attTok, liveOnDataKey(now, again))
 			if err != nil {
 				return nil, err
 			}
 			for _, op := range ops {
 				was, ok := chosen[op.Handle]
-				if !ok || vault.ProfileBindingDigest(was) != vault.ProfileBindingDigest(again[op.Handle]) {
+				shown, _ := json.Marshal(was.Profile)
+				read, _ := json.Marshal(again[op.Handle].Profile)
+				if !ok || string(shown) != string(read) || was.Staged != again[op.Handle].Staged {
 					return nil, fmt.Errorf("%s changed since it was shown; nothing was promoted", op.Handle)
 				}
 			}

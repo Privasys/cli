@@ -37,3 +37,16 @@ func TestNoneStaged(t *testing.T) {
 		}
 	}
 }
+
+// The owner is told each TEE key's own staged id on each member.
+func TestStagedIDs(t *testing.T) {
+	want := vault.AttestationProfile{Name: "new"}
+	other := vault.AttestationProfile{Name: "old"}
+	got := stagedIDs(want, []secrets.TeeKeyState{
+		{Endpoint: "a", Pending: []vault.PendingProfile{{ID: 3, Profile: want}}},
+		{Endpoint: "b", Pending: []vault.PendingProfile{{ID: 1, Profile: other}, {ID: 5, Profile: want}}},
+	})
+	if got != "#3 on a, #5 on b" {
+		t.Errorf("%q", got)
+	}
+}
