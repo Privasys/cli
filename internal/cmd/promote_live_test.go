@@ -6,6 +6,8 @@ package cmd
 import (
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/Privasys/enclave-vaults-client/go/vault"
 
 	"github.com/Privasys/cli/internal/secrets"
@@ -48,5 +50,15 @@ func TestStagedIDs(t *testing.T) {
 	})
 	if got != "#3 on a, #5 on b" {
 		t.Errorf("%q", got)
+	}
+}
+
+// Every command that promotes takes --one-by-one, which an expired batch
+// tells the owner to use.
+func TestPromoteCommandsTakeOneByOne(t *testing.T) {
+	for _, c := range []*cobra.Command{newVersionsPromoteCmd(), newAppsUpgradeCmd(), newAppsUpdateCmd()} {
+		if err := c.ParseFlags([]string{"--one-by-one"}); err != nil || !oneByOne(c) {
+			t.Errorf("%s: %v", c.Name(), err)
+		}
 	}
 }

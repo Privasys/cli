@@ -701,6 +701,7 @@ control or for scripting.`,
 	}
 	cmd.Flags().StringVar(&enclaveID, "enclave", "", "target enclave id (default: the only compatible one)")
 	cmd.Flags().IntVar(&pendingID, "pending", 0, "pending profile id to promote (default: the one just staged)")
+	addOneByOneFlag(cmd)
 	cmd.Flags().BoolVar(&yes, "yes", false, "promote without an interactive confirmation")
 	return cmd
 }
@@ -840,6 +841,7 @@ version loads cleanly with no locked-data window.`,
 	cmd.Flags().StringVar(&location, "location", "", "deploy location code (default: where the app runs now; see 'apps locations')")
 	cmd.Flags().StringVar(&enclaveID, "enclave", "", "explicit enclave id, a platform admin override (default: where the app runs now)")
 	cmd.Flags().IntVar(&pendingID, "pending", 0, "pending profile id to promote (default: the one just staged)")
+	addOneByOneFlag(cmd)
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not prompt before promoting")
 	cmd.Flags().BoolVar(&watch, "watch", false, "poll until the deployment is active or failed")
 	return cmd
@@ -1919,6 +1921,7 @@ func newVersionsPromoteCmd() *cobra.Command {
 		},
 	}
 	c.Flags().IntVar(&pendingID, "pending", 0, "pending profile id (stable across vaults; default: the only one staged)")
+	addOneByOneFlag(c)
 	return c
 }
 

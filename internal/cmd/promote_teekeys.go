@@ -247,9 +247,10 @@ func promoteTeeKeysToLive(cmd *cobra.Command, env *Env, client *api.Client, appI
 			}
 			return err
 		},
-		Ask:  func(prompt string) (bool, error) { return confirm(cmd, env, prompt) },
-		Open: secrets.OpenBrowser,
-		Out:  out,
+		Ask:      func(prompt string) (bool, error) { return confirm(cmd, env, prompt) },
+		Open:     secrets.OpenBrowser,
+		Out:      out,
+		OneByOne: oneByOne(cmd),
 	}
 	if err := run.Run(ctx); err != nil {
 		return nil, err
@@ -340,9 +341,10 @@ func promoteWithTeeKeys(cmd *cobra.Command, env *Env, client *api.Client, appID,
 			}
 			return err
 		},
-		Ask:  func(prompt string) (bool, error) { return confirm(cmd, env, prompt) },
-		Open: secrets.OpenBrowser,
-		Out:  out,
+		Ask:      func(prompt string) (bool, error) { return confirm(cmd, env, prompt) },
+		Open:     secrets.OpenBrowser,
+		Out:      out,
+		OneByOne: oneByOne(cmd),
 	}
 	if err := run.Run(ctx); err != nil {
 		return nil, err
@@ -363,4 +365,16 @@ func showTeeKeyRelease(out io.Writer, want vault.AttestationProfile, ops []*appr
 	for _, op := range ops {
 		fmt.Fprintf(out, "  %-8s %s (policy v%d)\n", op.Kind, op.Handle, op.PolicyVersion)
 	}
+}
+
+// addOneByOneFlag lets a promote ask for each key's approval on its own card
+// instead of one batch: for a wallet that does not show batches.
+func addOneByOneFlag(c *cobra.Command) {
+	c.Flags().Bool("one-by-one", false, "one approval per key, instead of one for all the keys a promote changes")
+}
+
+// oneByOne says whether the command was given --one-by-one.
+func oneByOne(cmd *cobra.Command) bool {
+	v, _ := cmd.Flags().GetBool("one-by-one")
+	return v
 }
