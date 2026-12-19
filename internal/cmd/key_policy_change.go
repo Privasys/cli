@@ -76,7 +76,11 @@ func refuseRunningProfile(cmd *cobra.Command, client *api.Client, appID string, 
 	for _, x := range list {
 		e, _ := x.(map[string]interface{})
 		s := func(k string) string { v, _ := e[k].(string); return v }
-		if eq(s("workload_digest"), p.WorkloadDigest) && eq(s("mrtd"), p.MRTD) && eq(s("rtmr1"), p.RTMR1) && eq(s("rtmr2"), p.RTMR2) {
+		same := eq(s("workload_digest"), p.WorkloadDigest) && eq(s("mrtd"), p.MRTD) && eq(s("rtmr1"), p.RTMR1) && eq(s("rtmr2"), p.RTMR2)
+		if p.ProfileDigest != "" {
+			same = eq(s("profile_digest"), p.ProfileDigest)
+		}
+		if same {
 			if running, _ := e["running_profile"].(bool); running {
 				return errors.New("that is the profile the app is running on; it cannot be retired")
 			}

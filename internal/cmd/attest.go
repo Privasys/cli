@@ -4,10 +4,12 @@
 package cmd
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
@@ -254,9 +256,16 @@ func measurementRows(m *ratls.MeasurementInfo) [][]string {
 func oidTable(r *ratls.Result) output.Table {
 	rows := make([][]string, 0, len(r.CustomOIDs))
 	for _, o := range r.CustomOIDs {
-		rows = append(rows, []string{o.OID, o.Label, o.ValueHex})
+		value := o.ValueHex
+		if o.OID == ratls.OIDNetworkEgress {
+			// UTF-8 text, shown as text.
+			if b, err := hex.DecodeString(o.ValueHex); err == nil {
+				value = strconv.Quote(string(b))
+			}
+		}
+		rows = append(rows, []string{o.OID, o.Label, value})
 	}
-	return output.Table{Headers: []string{"OID", "LABEL", "VALUE (hex)"}, Rows: rows}
+	return output.Table{Headers: []string{"OID", "LABEL", "VALUE (hex, or quoted text)"}, Rows: rows}
 }
 
 func dumpDirect(dir string, r *ratls.Result) error {

@@ -6,6 +6,7 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1206,6 +1207,20 @@ func truncHex(s string) string {
 	return s
 }
 
+// egressCell is a profile's network rules (OID 5.3) for a table cell: the
+// rules, "none" when the profile has none, blank from a control plane that
+// does not list them.
+func egressCell(m map[string]interface{}) string {
+	v, ok := m["egress"].(string)
+	switch {
+	case !ok:
+		return ""
+	case v == "":
+		return "none"
+	}
+	return output.VisibleLine(v)
+}
+
 // boolYes renders a JSON bool as a tick / blank for a table cell.
 func boolYes(v interface{}) string {
 	if b, _ := v.(bool); b {
@@ -1223,7 +1238,11 @@ key policy; the previous ones are not removed automatically. So a retired versio
 can still reconstruct (unwrap) the key until you retire its measurement. This
 lists the authorised measurements, marks the one your current running deployment
 uses, and flags which are older versions you can retire now (see
-'apps retire-measurement'). The WORKLOAD_DIGEST identifies each app-code version.`,
+'apps retire-measurement'). The WORKLOAD_DIGEST identifies each app-code version.
+RUNNING marks the profile the running deployment is on; PROFILE_DIGEST names
+exactly one profile (for 'apps retire-measurement --profile-digest'), and EGRESS
+is its network rules (OID 5.3), which tell apart two profiles of the same build
+and runtime.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := loadEnv(cmd)
@@ -1256,10 +1275,13 @@ uses, and flags which are older versions you can retire now (see
 						output.Str(mm, "workload_digest"),
 						truncHex(output.Str(mm, "mrtd")),
 						boolYes(mm["current"]),
+						boolYes(mm["running_profile"]),
 						boolYes(mm["retirable"]),
+						output.Str(mm, "profile_digest"),
+						egressCell(mm),
 					})
 				}
-				return output.Table{Headers: []string{"WORKLOAD_DIGEST", "MRTD", "CURRENT", "RETIRABLE"}, Rows: rows}
+				return output.Table{Headers: []string{"WORKLOAD_DIGEST", "MRTD", "CURRENT", "RUNNING", "RETIRABLE", "PROFILE_DIGEST", "EGRESS"}, Rows: rows}
 			})
 		},
 	}
@@ -1268,9 +1290,9 @@ uses, and flags which are older versions you can retire now (see
 
 func newAppsRetireMeasurementCmd() *cobra.Command {
 	var yes bool
-	var mrtd, rtmr1, rtmr2 string
+	var mrtd, rtmr1, rtmr2, profileDigest string
 	cmd := &cobra.Command{
-		Use:   "retire-measurement <app> <workload-digest> [--mrtd <hex> --rtmr1 <hex> --rtmr2 <hex>]",
+		Use:   "retire-measurement <app> [<workload-digest>] [--mrtd <hex> --rtmr1 <hex> --rtmr2 <hex>] [--profile-digest <hex>]",
 		Short: "Revoke a superseded version's access to the app's vault key",
 		Long: `Removes an OLDER version's measurement from the app's vault key policy so that
 version can no longer reconstruct (unwrap) the key — closing the door on key
@@ -1281,12 +1303,30 @@ With the workload digest alone, every profile of that build is removed. With
 that runtime is removed: use it to drop a running build's profiles for an OLDER
 runtime, which runtime upgrades leave behind.
 
+With --profile-digest (the PROFILE_DIGEST 'apps measurements' shows), exactly
+the one profile with that digest is removed, and the workload digest and
+runtime measurement may be left out (any given must agree). Use it to tell
+apart two profiles of the same build and runtime that differ only by their
+network rules (EGRESS): the twin the running deployment does not attest can
+be retired, the one it attests stays.
+
 The CURRENT running version can never be retired: deploy and confirm the new
 version healthy first (so it holds the key), then retire the old one. The
 profile the app is running on cannot be retired either, nor the last remaining
 measurement (it would make the key unusable).`,
-		Args: cobra.ExactArgs(2),
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			byDigest := profileDigest != ""
+			if len(args) < 2 && !byDigest {
+				return fmt.Errorf("name the build's workload digest, or one profile with --profile-digest")
+			}
+			if byDigest && !isHex64(profileDigest) {
+				return fmt.Errorf("--profile-digest is 64 hex characters, as 'apps measurements' shows it")
+			}
+			byProfile := mrtd != "" || rtmr1 != "" || rtmr2 != ""
+			if byProfile && (mrtd == "" || rtmr1 == "" || rtmr2 == "") {
+				return fmt.Errorf("a profile is named by --mrtd, --rtmr1 and --rtmr2 together")
+			}
 			env, err := loadEnv(cmd)
 			if err != nil {
 				return err
@@ -1299,17 +1339,17 @@ measurement (it would make the key unusable).`,
 			if err != nil {
 				return err
 			}
-			digest := args[1]
-			byProfile := mrtd != "" || rtmr1 != "" || rtmr2 != ""
-			if byProfile && (mrtd == "" || rtmr1 == "" || rtmr2 == "") {
-				return fmt.Errorf("a profile is named by --mrtd, --rtmr1 and --rtmr2 together")
-			}
-			profile := api.RetiredProfile{WorkloadDigest: digest, MRTD: mrtd, RTMR1: rtmr1, RTMR2: rtmr2}
+			digest := argOr(args, 1, "")
+			profile := api.RetiredProfile{ProfileDigest: profileDigest, WorkloadDigest: digest, MRTD: mrtd, RTMR1: rtmr1, RTMR2: rtmr2}
 			// The control plane must retire the way the CLI checks, before
 			// anything is asked of the owner.
 			mode := "digest_all"
 			if byProfile {
 				mode = "profile"
+			}
+			if byDigest {
+				mode = "profile_digest"
+				byProfile = true
 			}
 			if err := requireRetireMode(cmd, client, appID, mode); err != nil {
 				return err
@@ -1325,6 +1365,11 @@ measurement (it would make the key unusable).`,
 				question = fmt.Sprintf("Retire the profile of build %s on runtime MRTD %s from %s's vault key?", truncHex(digest), truncHex(mrtd), args[0])
 				summary = "Stop releasing this key to build " + truncHex(digest) + " on the older runtime MRTD " + truncHex(mrtd)
 			}
+			if byDigest {
+				rules := profileEgress(cmd, client, appID, profileDigest)
+				question = fmt.Sprintf("Retire the one profile %s (network rules, as the control plane lists them: %s) from %s's vault key?", truncHex(profileDigest), rules, args[0])
+				summary = "Stop releasing this key to the one profile " + truncHex(profileDigest)
+			}
 			if !yes {
 				ok, cErr := confirm(cmd, env, question)
 				if cErr != nil {
@@ -1339,6 +1384,9 @@ measurement (it would make the key unusable).`,
 			res, err := changeKeyPolicy(cmd, env, client, appID, keyPolicyChange{
 				summary: summary,
 				expect: func(current json.RawMessage) (json.RawMessage, error) {
+					if byDigest {
+						return secrets.ExpectRetireProfileDigest(current, profileDigest, secrets.RetiredProfile{WorkloadDigest: digest, MRTD: mrtd, RTMR1: rtmr1, RTMR2: rtmr2})
+					}
 					if byProfile {
 						return secrets.ExpectRetireProfile(current, secrets.RetiredProfile{WorkloadDigest: digest, MRTD: mrtd, RTMR1: rtmr1, RTMR2: rtmr2})
 					}
@@ -1358,7 +1406,7 @@ measurement (it would make the key unusable).`,
 				return err
 			}
 			if !env.Quiet {
-				output.Success(cmd.ErrOrStderr(), "Retired measurement %s", truncHex(digest))
+				output.Success(cmd.ErrOrStderr(), "Retired %s", ifElse(byDigest, "profile "+truncHex(profileDigest), "measurement "+truncHex(digest)))
 			}
 			return output.Emit(env.Format, res, func() output.Table {
 				return kvTable(res, []string{"retired", "retired_profile", "retired_profiles", "all_succeeded", "checked", "warning"})
@@ -1369,7 +1417,37 @@ measurement (it would make the key unusable).`,
 	cmd.Flags().StringVar(&mrtd, "mrtd", "", "retire only the profile on this runtime MRTD (with --rtmr1 and --rtmr2)")
 	cmd.Flags().StringVar(&rtmr1, "rtmr1", "", "the profile's RTMR1")
 	cmd.Flags().StringVar(&rtmr2, "rtmr2", "", "the profile's RTMR2")
+	cmd.Flags().StringVar(&profileDigest, "profile-digest", "", "retire exactly the one profile with this PROFILE_DIGEST from 'apps measurements' (64 hex)")
 	return cmd
+}
+
+// isHex64 reports whether s is 64 hex characters (a SHA-256).
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// profileEgress is the network rules /measurements lists for the profile
+// with digest pd: "none" when it has none, "unknown" when it cannot be read.
+func profileEgress(cmd *cobra.Command, client *api.Client, appID, pd string) string {
+	m, err := client.AppMeasurements(cmd.Context(), appID)
+	if err != nil {
+		return "unknown"
+	}
+	list, _ := m["measurements"].([]interface{})
+	for _, x := range list {
+		e, _ := x.(map[string]interface{})
+		if d, _ := e["profile_digest"].(string); strings.EqualFold(d, pd) {
+			if eg, _ := e["egress"].(string); eg != "" {
+				return output.VisibleLine(eg)
+			}
+			return "none"
+		}
+	}
+	return "unknown"
 }
 
 // ifElse returns a when cond, else b.

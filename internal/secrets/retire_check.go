@@ -422,3 +422,90 @@ func RequireStoredForm(ctx context.Context, canon Canonicaliser, policy json.Raw
 	}
 	return nil
 }
+
+// ExpectRetireProfileDigest is current with exactly the one TEE profile whose
+// binding digest (vault.ProfileBindingDigest, over every measurement and
+// required OID) is profileDigest removed, as the control plane builds it, and
+// nothing else changed. It tells apart profiles that share a build and
+// runtime, such as a profile with network rules and its twin without. Every
+// field of also given must agree with that profile; a digest more than one
+// profile has is refused.
+func ExpectRetireProfileDigest(current json.RawMessage, profileDigest string, also RetiredProfile) (json.RawMessage, error) {
+	lower := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	pd := lower(profileDigest)
+	if !isHex32(pd) {
+		return nil, errors.New("a profile digest is 64 hex characters")
+	}
+	doc, err := decodeTree(current)
+	if err != nil {
+		return nil, fmt.Errorf("the key's current policy: %w", err)
+	}
+	root, _ := doc.(map[string]any)
+	if teeRefOutsideRules(root) {
+		return nil, errors.New("the key's policy refers to a TEE by position outside its operation rules")
+	}
+	principals, _ := root["principals"].(map[string]any)
+	tees, _ := principals["tees"].([]any)
+	at := -1
+	for i, t := range tees {
+		d, ok := teeBindingDigest(t)
+		if !ok || d != pd {
+			continue
+		}
+		if at >= 0 {
+			return nil, errors.New("more than one of the key's profiles has that profile digest; nothing was changed")
+		}
+		at = i
+	}
+	if at < 0 {
+		return nil, fmt.Errorf("the key's policy has no profile with digest %s", pd)
+	}
+	t := tees[at]
+	if w := lower(also.WorkloadDigest); w != "" && w != teeDigest(t) {
+		return nil, errors.New("the workload digest given is not the build of the profile with that digest")
+	}
+	if also.MRTD != "" || also.RTMR1 != "" || also.RTMR2 != "" {
+		m, r1, r2 := teeTDX(t)
+		if m != lower(also.MRTD) || r1 != lower(also.RTMR1) || r2 != lower(also.RTMR2) {
+			return nil, errors.New("the runtime measurement given is not that of the profile with that digest")
+		}
+	}
+	// removeTees asks match once per profile, in order.
+	n := -1
+	if _, err := removeTees(root, func(x any) bool { n++; return n == at }); err != nil {
+		return nil, err
+	}
+	return json.Marshal(root)
+}
+
+// teeBindingDigest is vault.ProfileBindingDigest of a {"Tee": profile}
+// principal, as the control plane lists it in /measurements.
+func teeBindingDigest(p any) (string, bool) {
+	m, _ := p.(map[string]any)
+	prof, ok := m["Tee"]
+	if !ok {
+		return "", false
+	}
+	raw, err := json.Marshal(prof)
+	if err != nil {
+		return "", false
+	}
+	var ap vault.AttestationProfile
+	if err := json.Unmarshal(raw, &ap); err != nil {
+		return "", false
+	}
+	return vault.ProfileBindingDigest(ap), true
+}
+
+// isHex32 reports whether s is 64 lowercase-or-uppercase hex characters.
+func isHex32(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}

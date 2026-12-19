@@ -150,12 +150,14 @@ func (c *Client) SetAutoMigrate(ctx context.Context, id string, on bool, newPoli
 }
 
 // RetiredProfile names one TEE profile of an app's data key: its build and
-// its runtime measurement, as /measurements lists them.
+// its runtime measurement, as /measurements lists them, or its profile
+// digest (with any of the others given, which must then agree).
 type RetiredProfile struct {
-	WorkloadDigest string `json:"workload_digest"`
-	MRTD           string `json:"mrtd"`
-	RTMR1          string `json:"rtmr1"`
-	RTMR2          string `json:"rtmr2"`
+	ProfileDigest  string `json:"profile_digest,omitempty"`
+	WorkloadDigest string `json:"workload_digest,omitempty"`
+	MRTD           string `json:"mrtd,omitempty"`
+	RTMR1          string `json:"rtmr1,omitempty"`
+	RTMR2          string `json:"rtmr2,omitempty"`
 }
 
 // RetireProfile removes exactly one profile from the app's data key (POST

@@ -18,6 +18,10 @@ import (
 	rc "enclave-os-mini/clients/go/ratls"
 )
 
+// OIDNetworkEgress is the workload's network rules (OID 5.3): UTF-8,
+// "proxy-only sha256:<hex>", absent when the workload has none.
+const OIDNetworkEgress = "1.3.6.1.4.1.65230.5.3"
+
 // OID is a parsed certificate OID extension.
 type OID struct {
 	OID      string `json:"oid"`
@@ -265,7 +269,12 @@ func fill(res *Result, info rc.CertInfo) {
 		res.QuoteRaw = info.Quote.Raw
 	}
 	for _, o := range info.CustomOids {
-		res.CustomOIDs = append(res.CustomOIDs, OID{OID: o.OID, Label: o.Label, ValueHex: hex.EncodeToString(o.Value)})
+		label := o.Label
+		if o.OID == OIDNetworkEgress {
+			// The pinned registry still labels 5.3 Reserved.
+			label = "Network rules (egress)"
+		}
+		res.CustomOIDs = append(res.CustomOIDs, OID{OID: o.OID, Label: label, ValueHex: hex.EncodeToString(o.Value)})
 	}
 	res.KeyExportable = keyExportable(info.CustomOids)
 	res.DevBuild = DevBuild(info.CustomOids)
