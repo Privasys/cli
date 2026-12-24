@@ -137,6 +137,15 @@ func checkAppPolicyBinding(handle, target string, seq uint64, got bindingAnswer,
 // batch (wire formats §16.6).
 const appPolicyBatchMaxDocumentBytes = 1 << 20
 
+// ContextCurrentDocument is the context key of an app policy approval that
+// carries the document in force, as JSON text, for the wallet to show what
+// the new one removes or adds. Display only, bound by nothing.
+const ContextCurrentDocument = "current_document"
+
+// MaxCurrentDocumentBytes is the largest current_document carried; a larger
+// one is left out, as the identity provider would drop it.
+const MaxCurrentDocumentBytes = 64 << 10
+
 // BeginAppPolicyBatch opens one approval for several apps' policies (wire
 // formats §16.6): each entry its own text with no vaults and its own document,
 // never beside a vault operation. Every entry's token is issued for audience.
@@ -158,6 +167,14 @@ func BeginAppPolicyBatch(ctx context.Context, issuer, bearer, label, audience st
 		}
 		seen[h] = true
 		total += len(a.Document)
+	}
+	if total > appPolicyBatchMaxDocumentBytes {
+		return nil, fmt.Errorf("the documents of one batch total at most %d bytes", appPolicyBatchMaxDocumentBytes)
+	}
+	contexts := batchContexts(apps, total)
+	for i, a := range apps {
+		h := vault.AppPolicyHandle(a.AppID)
+		actx := contexts[i]
 		entries = append(entries, map[string]interface{}{
 			"operation":      string(vault.BindAppPolicy),
 			"handle":         h,
@@ -165,11 +182,8 @@ func BeginAppPolicyBatch(ctx context.Context, issuer, bearer, label, audience st
 			"policy_version": a.Seq,
 			"members":        []string{},
 			"document":       string(a.Document),
-			"context":        a.Context,
+			"context":        actx,
 		})
-	}
-	if total > appPolicyBatchMaxDocumentBytes {
-		return nil, fmt.Errorf("the documents of one batch total at most %d bytes", appPolicyBatchMaxDocumentBytes)
 	}
 	begin := map[string]interface{}{
 		"binding_version": 2,
@@ -235,4 +249,33 @@ func verifyAppPolicyBatch(label string, apps []AppPolicyApproval, answer []byte,
 		return nil, errors.New("the approval's challenge is not the batch id")
 	}
 	return out, nil
+}
+
+// batchContexts is each entry's context, the documents in force counted after
+// the bound ones (total): one that would take the batch over the cap is left
+// out of its entry, not the approval.
+func batchContexts(apps []AppPolicyApproval, total int) []approvalContext {
+	out := make([]approvalContext, len(apps))
+	for i, a := range apps {
+		out[i] = a.Context
+		if cur, ok := a.Context[ContextCurrentDocument]; ok {
+			if total+len(cur) > appPolicyBatchMaxDocumentBytes {
+				out[i] = withoutKey(a.Context, ContextCurrentDocument)
+			} else {
+				total += len(cur)
+			}
+		}
+	}
+	return out
+}
+
+// withoutKey is a copy of c without key.
+func withoutKey(c approvalContext, key string) approvalContext {
+	out := approvalContext{}
+	for k, v := range c {
+		if k != key {
+			out[k] = v
+		}
+	}
+	return out
 }

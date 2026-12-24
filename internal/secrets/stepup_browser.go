@@ -120,7 +120,9 @@ func awaitApproval(ctx context.Context, issuer, bearer, operation string, option
 	// 2. Hand the WebAuthn options to the browser page via the URL fragment (never
 	//    sent to a server). A short summary drives the confirm screen.
 	for k, v := range actx {
-		if v != "" {
+		// The document in force is for the wallet; in the URL it would only
+		// make the link too long to open.
+		if v != "" && k != ContextCurrentDocument {
 			summary[k] = v
 		}
 	}

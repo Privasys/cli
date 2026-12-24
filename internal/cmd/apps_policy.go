@@ -395,6 +395,9 @@ type builtPolicy struct {
 	// pin is the constellation this document pins afresh, nil when it carries
 	// the stored one or has none.
 	pin *constellationPin
+	// current is the document in force, compact JSON, for the wallet to show
+	// the change; "" when there is none or it is too large.
+	current string
 	// dropped is the builds of the stored constellation the pin leaves out,
 	// with --narrow-constellation.
 	dropped []string
@@ -497,7 +500,8 @@ func buildPolicy(ctx context.Context, client *api.Client, appID string, c policy
 		return nil, err
 	}
 	sum := sha256.Sum256(docBytes)
-	return &builtPolicy{appID: appID, seq: seq, doc: doc, bytes: docBytes, digest: hex.EncodeToString(sum[:]), pin: pinned, dropped: dropped}, nil
+	return &builtPolicy{appID: appID, seq: seq, doc: doc, bytes: docBytes, digest: hex.EncodeToString(sum[:]), pin: pinned, dropped: dropped,
+		current: currentDocument(cur)}, nil
 }
 
 // handle is what the approval binds. The namespace is disjoint from vault key
@@ -520,7 +524,7 @@ func (p *builtPolicy) approvalContext(ctx context.Context, client *api.Client, t
 		}
 		summary += "\n" + line
 	}
-	return map[string]string{
+	out := map[string]string{
 		"app_name": name,
 		"version":  fmt.Sprintf("policy seq %d", p.seq),
 		"key_type": "app policy",
@@ -529,6 +533,25 @@ func (p *builtPolicy) approvalContext(ctx context.Context, client *api.Client, t
 		// with the apps it lists named as the control plane names them.
 		"summary": summary,
 	}
+	if p.current != "" {
+		out[secrets.ContextCurrentDocument] = p.current
+	}
+	return out
+}
+
+// currentDocument is the stored policy document as compact JSON text, for
+// the wallet to compare the new one with: "" when there is none, or when it
+// is over secrets.MaxCurrentDocumentBytes.
+func currentDocument(stored map[string]interface{}) string {
+	doc, ok := stored["document"].(map[string]interface{})
+	if !ok || len(doc) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(doc)
+	if err != nil || len(b) > secrets.MaxCurrentDocumentBytes {
+		return ""
+	}
+	return string(b)
 }
 
 // upload hands the platform the document with its approval.

@@ -201,3 +201,29 @@ func TestFreshWithoutAPinRefusesADrop(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The card carries the document in force for the wallet to compare, and
+// none for an app's first policy or one too large.
+func TestPolicyCardCarriesTheDocumentInForce(t *testing.T) {
+	ctx := context.Background()
+	client := pinPlatform(t, twoBuilds())
+	p, err := buildPolicy(ctx, client, narrowApp, policyChange{KeepConstellation: true}, keyOnOld)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := p.approvalContext(ctx, client, "drive")["current_document"]
+	if cur != `{"constellation":{"builds":["`+pinOld+`","`+pinNew+`"]}}` {
+		t.Fatalf("current_document %q", cur)
+	}
+	first := pinPlatform(t, nil)
+	p, err = buildPolicy(ctx, first, narrowApp, policyChange{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.approvalContext(ctx, first, "drive")["current_document"]; ok {
+		t.Fatal("a first policy carried a document in force")
+	}
+	if got := currentDocument(map[string]interface{}{"document": map[string]interface{}{"x": strings.Repeat("y", 70<<10)}}); got != "" {
+		t.Fatal("an oversized document in force was carried")
+	}
+}
