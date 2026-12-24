@@ -306,3 +306,73 @@ func constellationLine(doc map[string]any, pin *constellationPin) string {
 	}
 	return fmt.Sprintf("Data key loaded and backed up only from vault build %s%s, unchanged", strings.Join(builds, ", "), where)
 }
+
+// constellationBuilds is every vault build a constellation member names, in
+// lowercase: its builds and, in the older form, its mrenclave. nil when there
+// is none or it does not parse.
+func constellationBuilds(member any) []string {
+	raw, ok := member.(json.RawMessage)
+	if !ok {
+		return nil
+	}
+	var c struct {
+		Mrenclave string   `json:"mrenclave"`
+		Builds    []string `json:"builds"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		return nil
+	}
+	var out []string
+	for _, b := range append([]string{c.Mrenclave}, c.Builds...) {
+		if b = strings.ToLower(strings.TrimSpace(b)); b != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// droppedBuilds is every build of before that after leaves out.
+func droppedBuilds(before, after []string) []string {
+	keep := map[string]bool{}
+	for _, b := range after {
+		keep[strings.ToLower(strings.TrimSpace(b))] = true
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, b := range before {
+		if !keep[b] && !seen[b] {
+			seen[b] = true
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func shortBuilds(bs []string) string {
+	out := make([]string, len(bs))
+	for i, b := range bs {
+		out[i] = shortBuild(b)
+	}
+	return strings.Join(out, ", ")
+}
+
+// errDropsBuilds refuses a pin that would silently drop builds the stored
+// policy lists, such as a build approved ahead of a vault roll.
+func errDropsBuilds(dropped []string) error {
+	return fmt.Errorf("the new policy would drop vault build %s, which the stored policy lists, so nothing was asked. "+
+		"To keep it, add --allow-build <its release> (\"allow_builds\" in --from-file); to keep the stored constellation as it is, "+
+		"--keep-constellation (\"keep_constellation\"); to drop it on purpose, --narrow-constellation (\"narrow_constellation\": true)", shortBuilds(dropped))
+}
+
+// constellationNote states the document's final constellation for the
+// terminal, even when unchanged, and any build it drops.
+func (p *builtPolicy) constellationNote() string {
+	line := constellationLine(p.doc, p.pin)
+	if line == "" {
+		line = "No vault build pinned (the document has no constellation)"
+	}
+	if len(p.dropped) > 0 {
+		line += "; drops build " + shortBuilds(p.dropped) + " (--narrow-constellation)"
+	}
+	return line
+}

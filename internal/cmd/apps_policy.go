@@ -82,23 +82,24 @@ func newAppsPolicyShowCmd() *cobra.Command {
 
 func newAppsPolicySignCmd() *cobra.Command {
 	var (
-		seq       uint64
-		deps      string
-		callers   string
-		owners    []string
-		approver  string
-		domains   []string
-		clearDoms bool
-		fresh     bool
-		readers   []string
-		clearRdrs bool
-		keepCons  bool
-		allowBlds []string
-		printOnly bool
-		fromFile  string
-		label     string
-		dryRun    bool
-		oneByOne  bool
+		seq        uint64
+		deps       string
+		callers    string
+		owners     []string
+		approver   string
+		domains    []string
+		clearDoms  bool
+		fresh      bool
+		readers    []string
+		clearRdrs  bool
+		keepCons   bool
+		narrowCons bool
+		allowBlds  []string
+		printOnly  bool
+		fromFile   string
+		label      string
+		dryRun     bool
+		oneByOne   bool
 	)
 	cmd := &cobra.Command{
 		Use:     "approve <app> [<app>...]",
@@ -126,6 +127,8 @@ checks that the approval binds this exact document.
                      vault build the app's data key is on
   --allow-build      a published vault release the key may also be loaded
                      from, approved ahead of a vault roll (repeatable)
+  --narrow-constellation
+                     let the pin drop vault builds the stored policy lists
   --print            print the document and its digest without approving
 
 The document starts from the one the platform holds for the app, so approving
@@ -138,8 +141,12 @@ the build of the vault group the platform addresses the key on, only after
 reading the key there itself, over attested connections, and checking that
 the build is a published vault release. A move between groups of that build
 needs no new approval. Before a vault roll to a new build, approve it ahead
-with --allow-build <its release, vault-vX.Y.Z>; once the key has moved, a
-plain approve narrows the pin back to the one build it is on.
+with --allow-build <its release, vault-vX.Y.Z>; once the key has moved,
+approve with --narrow-constellation to narrow the pin back to the one build it
+is on. Approve refuses, before asking anything, a pin that would drop a build
+the stored policy lists without one of --narrow-constellation, --allow-build
+for that build, or --keep-constellation. The terminal states each document's
+final constellation.
 
 Several apps take one approval. Name them to apply the same flags to each, or
 give each app its own changes with --from-file:
@@ -149,7 +156,7 @@ give each app its own changes with --from-file:
 
 An entry takes app, seq, dependencies, allowed_callers, owners, approver,
 domains, clear_domains, metrics_readers, clear_metrics_readers, fresh,
-keep_constellation and allow_builds.
+keep_constellation, narrow_constellation and allow_builds.
 
   --from-file        the apps to approve and each one's changes
   --label            the description on the approval card
@@ -159,7 +166,7 @@ keep_constellation and allow_builds.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			change := policyChange{
 				Seq: seq, Dependencies: deps, AllowedCallers: callers, Owners: owners, Approver: approver,
-				Domains: domains, ClearDomains: clearDoms, Fresh: fresh, KeepConstellation: keepCons, AllowBuilds: allowBlds,
+				Domains: domains, ClearDomains: clearDoms, Fresh: fresh, KeepConstellation: keepCons, NarrowConstellation: narrowCons, AllowBuilds: allowBlds,
 				MetricsReaders: readers, ClearMetricsReaders: clearRdrs,
 			}
 			if err := change.check(); err != nil {
@@ -199,6 +206,7 @@ keep_constellation and allow_builds.
 				return err
 			}
 			docBytes, digest := policy.bytes, policy.digest
+			fmt.Fprintln(cmd.ErrOrStderr(), "Constellation: "+policy.constellationNote())
 			if printOnly {
 				fmt.Fprintln(cmd.OutOrStdout(), string(docBytes))
 				fmt.Fprintln(cmd.ErrOrStderr(), "digest: "+digest)
@@ -257,7 +265,9 @@ keep_constellation and allow_builds.
 	}
 	cmd.Flags().BoolVar(&keepCons, "keep-constellation", false, "keep the stored constellation instead of pinning the build the app's data key is on")
 	cmd.Flags().StringArrayVar(&allowBlds, "allow-build", nil, "a published vault release (vault-vX.Y.Z) the app's data key may also be loaded from, ahead of a vault roll (repeatable)")
+	cmd.Flags().BoolVar(&narrowCons, "narrow-constellation", false, "let the pin drop vault builds the stored policy lists")
 	if !constellationBuildsLiveProduction {
+		_ = cmd.Flags().MarkHidden("narrow-constellation")
 		_ = cmd.Flags().MarkHidden("keep-constellation")
 		_ = cmd.Flags().MarkHidden("allow-build")
 	}
@@ -289,6 +299,9 @@ type policyChange struct {
 	// KeepConstellation carries the stored constellation instead of pinning
 	// the one the app's data key is on.
 	KeepConstellation bool `json:"keep_constellation"`
+	// NarrowConstellation lets the pin drop builds the stored document
+	// lists; without it such a pin is refused.
+	NarrowConstellation bool `json:"narrow_constellation"`
 	// AllowBuilds names published vault releases approved besides the
 	// build the key is on now, ahead of a vault roll.
 	AllowBuilds []string `json:"allow_builds"`
@@ -307,13 +320,16 @@ func (c policyChange) check() error {
 	if len(c.AllowBuilds) > 0 && c.KeepConstellation {
 		return fmt.Errorf("--allow-build and --keep-constellation cannot be used together")
 	}
+	if c.NarrowConstellation && c.KeepConstellation {
+		return fmt.Errorf("--narrow-constellation and --keep-constellation cannot be used together")
+	}
 	return nil
 }
 
 // checkPin refuses the flags that shape the constellation on a platform
 // whose runtimes do not read the builds-only form yet.
 func (c policyChange) checkPin(endpoint string) error {
-	if (len(c.AllowBuilds) > 0 || c.KeepConstellation) && !constellationBuildsLiveOn(endpoint) {
+	if (len(c.AllowBuilds) > 0 || c.KeepConstellation || c.NarrowConstellation) && !constellationBuildsLiveOn(endpoint) {
 		return errConstellationNotLive
 	}
 	return nil
@@ -377,6 +393,9 @@ type builtPolicy struct {
 	// pin is the constellation this document pins afresh, nil when it carries
 	// the stored one or has none.
 	pin *constellationPin
+	// dropped is the builds of the stored constellation the pin leaves out,
+	// with --narrow-constellation.
+	dropped []string
 }
 
 // buildPolicy starts from the document the platform holds, so approving one
@@ -395,8 +414,15 @@ func buildPolicy(ctx context.Context, client *api.Client, appID string, c policy
 		}
 	}
 	doc := map[string]any{}
-	if !c.Fresh && cur != nil {
-		doc = mergeStoredPolicy(cur["document"])
+	// The stored constellation, even with --fresh: a pin may not drop its
+	// builds unasked.
+	var storedBuilds []string
+	if cur != nil {
+		stored := mergeStoredPolicy(cur["document"])
+		storedBuilds = constellationBuilds(stored["constellation"])
+		if !c.Fresh {
+			doc = stored
+		}
 	}
 	doc["v"] = 1
 	doc["app_id"] = strings.ReplaceAll(appID, "-", "")
@@ -442,6 +468,7 @@ func buildPolicy(ctx context.Context, client *api.Client, appID string, c policy
 		doc["metrics_readers"] = []string{}
 	}
 	var pinned *constellationPin
+	var dropped []string
 	if pin != nil && !c.KeepConstellation {
 		p, err := pin(ctx, appID, c.AllowBuilds)
 		if err != nil {
@@ -451,6 +478,10 @@ func buildPolicy(ctx context.Context, client *api.Client, appID string, c policy
 			raw, err := json.Marshal(p.doc())
 			if err != nil {
 				return nil, err
+			}
+			dropped = droppedBuilds(storedBuilds, p.doc().Builds)
+			if len(dropped) > 0 && !c.NarrowConstellation {
+				return nil, errDropsBuilds(dropped)
 			}
 			doc["constellation"] = json.RawMessage(raw)
 			pinned = p
@@ -463,7 +494,7 @@ func buildPolicy(ctx context.Context, client *api.Client, appID string, c policy
 		return nil, err
 	}
 	sum := sha256.Sum256(docBytes)
-	return &builtPolicy{appID: appID, seq: seq, doc: doc, bytes: docBytes, digest: hex.EncodeToString(sum[:]), pin: pinned}, nil
+	return &builtPolicy{appID: appID, seq: seq, doc: doc, bytes: docBytes, digest: hex.EncodeToString(sum[:]), pin: pinned, dropped: dropped}, nil
 }
 
 // handle is what the approval binds. The namespace is disjoint from vault key
@@ -481,6 +512,9 @@ func (p *builtPolicy) approvalContext(ctx context.Context, client *api.Client, t
 	}
 	summary := policySummaryNamed(p.doc, func(id string) string { return appFriendlyName(ctx, client, id) })
 	if line := constellationLine(p.doc, p.pin); line != "" {
+		if len(p.dropped) > 0 {
+			line += "; no longer from build " + shortBuilds(p.dropped)
+		}
 		summary += "\n" + line
 	}
 	return map[string]string{
@@ -627,8 +661,9 @@ func preparePolicy(ctx context.Context, client *api.Client, appID string, change
 			AppID: strings.ReplaceAll(policy.appID, "-", ""), Document: policy.bytes, Seq: policy.seq,
 			Audience: audience, Context: display,
 		},
-		Name: display["app_name"],
-		Kind: "app policy",
+		Name:  display["app_name"],
+		Kind:  "app policy",
+		Notes: []string{"constellation: " + policy.constellationNote()},
 		Apply: func(ctx context.Context, token string) (string, error) {
 			out, err := policy.upload(ctx, client, token)
 			if err != nil {

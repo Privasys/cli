@@ -61,6 +61,9 @@ type approvalOp struct {
 	App *secrets.AppPolicyApproval
 	// Apply carries the operation out. It returns a note for the report.
 	Apply func(ctx context.Context, token string) (string, error)
+	// Notes are lines the owner reads before approving, on the terminal and
+	// in a dry run: what the operation does beyond its digest.
+	Notes []string
 }
 
 // approvalTarget prepares the operations of one key holder. Preparing runs
@@ -129,6 +132,7 @@ func (r *approvalRun) Run(ctx context.Context) error {
 			r.printOperations(ops)
 			return nil
 		}
+		r.printNotes(ops)
 		// A key that already admits the release needs no tap and is not a failure.
 		// A promote on a key whose policy asks for no step-up needs no tap
 		// either: its vaults take the owner's own bearer, so it is carried out
@@ -542,6 +546,19 @@ func (r *approvalRun) printOperations(ops []*approvalOp) {
 		}
 		fmt.Fprintf(r.Out, "\n  %s: %s\n    operation           %s\n    handle              %s\n    measurement_digest  %s\n    policy_version      %d\n",
 			op.Kind, name, op.Operation, handle, output.VisibleLine(op.MeasurementDigest), op.PolicyVersion)
+		for _, n := range op.Notes {
+			fmt.Fprintf(r.Out, "    %s\n", output.VisibleLine(n))
+		}
+	}
+}
+
+// printNotes prints, before anything is asked, each operation's notes under
+// its name.
+func (r *approvalRun) printNotes(ops []*approvalOp) {
+	for _, op := range ops {
+		for _, n := range op.Notes {
+			fmt.Fprintf(r.Out, "%s: %s\n", output.VisibleLine(op.Name), output.VisibleLine(n))
+		}
 	}
 }
 

@@ -157,7 +157,12 @@ func TestBuildPolicyPinsTheConstellation(t *testing.T) {
 	pinner := func(context.Context, string, []string) (*constellationPin, error) { return pin, nil }
 	ctx := context.Background()
 
-	p, err := buildPolicy(ctx, client, "11111111-1111-1111-1111-111111111111", policyChange{}, pinner)
+	// The key moved from aa11 to bb22: narrowing back drops aa11, which takes
+	// --narrow-constellation.
+	if _, err := buildPolicy(ctx, client, "11111111-1111-1111-1111-111111111111", policyChange{}, pinner); err == nil {
+		t.Fatal("a pin dropping the stored build was built unasked")
+	}
+	p, err := buildPolicy(ctx, client, "11111111-1111-1111-1111-111111111111", policyChange{NarrowConstellation: true}, pinner)
 	if err != nil {
 		t.Fatal(err)
 	}
