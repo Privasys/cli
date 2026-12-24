@@ -327,9 +327,11 @@ func (c policyChange) check() error {
 }
 
 // checkPin refuses the flags that shape the constellation on a platform
-// whose runtimes do not read the builds-only form yet.
+// whose runtimes do not read the builds-only form yet. --narrow-constellation
+// is not one: it only lets a document drop builds, and --fresh may need it on
+// any platform.
 func (c policyChange) checkPin(endpoint string) error {
-	if (len(c.AllowBuilds) > 0 || c.KeepConstellation || c.NarrowConstellation) && !constellationBuildsLiveOn(endpoint) {
+	if (len(c.AllowBuilds) > 0 || c.KeepConstellation) && !constellationBuildsLiveOn(endpoint) {
 		return errConstellationNotLive
 	}
 	return nil
@@ -468,7 +470,6 @@ func buildPolicy(ctx context.Context, client *api.Client, appID string, c policy
 		doc["metrics_readers"] = []string{}
 	}
 	var pinned *constellationPin
-	var dropped []string
 	if pin != nil && !c.KeepConstellation {
 		p, err := pin(ctx, appID, c.AllowBuilds)
 		if err != nil {
@@ -479,13 +480,15 @@ func buildPolicy(ctx context.Context, client *api.Client, appID string, c policy
 			if err != nil {
 				return nil, err
 			}
-			dropped = droppedBuilds(storedBuilds, p.doc().Builds)
-			if len(dropped) > 0 && !c.NarrowConstellation {
-				return nil, errDropsBuilds(dropped)
-			}
 			doc["constellation"] = json.RawMessage(raw)
 			pinned = p
 		}
+	}
+	// Whatever built it (a pin, or --fresh with nothing to pin), the final
+	// document may not drop a build the stored one lists unasked.
+	dropped := droppedBuilds(storedBuilds, constellationBuilds(doc["constellation"]))
+	if len(dropped) > 0 && !c.NarrowConstellation {
+		return nil, errDropsBuilds(dropped)
 	}
 	// Compact bytes: the approval binds their digest, and anything that
 	// re-encoded the JSON on the way would break it.

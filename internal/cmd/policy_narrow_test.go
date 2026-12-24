@@ -166,3 +166,38 @@ func TestFromFileTakesNarrowConstellation(t *testing.T) {
 		t.Fatal("narrow with keep accepted")
 	}
 }
+
+// --fresh on an app with no pin path (a WASM app, or no data key) would drop
+// the stored constellation entirely: refused unless --narrow-constellation,
+// and --keep-constellation does not carry it into a fresh document either.
+func TestFreshWithoutAPinRefusesADrop(t *testing.T) {
+	ctx := context.Background()
+	client := pinPlatform(t, twoBuilds())
+	noPin := func(context.Context, string, []string) (*constellationPin, error) { return nil, nil }
+	for name, c := range map[string]policyChange{"fresh": {Fresh: true}, "fresh and keep": {Fresh: true, KeepConstellation: true}} {
+		if _, err := buildPolicy(ctx, client, narrowApp, c, noPin); err == nil || !strings.Contains(err.Error(), "aa110000…, bb220000…") {
+			t.Fatalf("%s: err %v", name, err)
+		}
+	}
+	if _, err := buildPolicy(ctx, client, narrowApp, policyChange{Fresh: true}, nil); err == nil {
+		t.Fatal("fresh with no pinner at all dropped the constellation")
+	}
+	p, err := buildPolicy(ctx, client, narrowApp, policyChange{Fresh: true, NarrowConstellation: true}, noPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(p.bytes), "constellation") {
+		t.Fatalf("document %s", p.bytes)
+	}
+	if note := p.constellationNote(); !strings.HasPrefix(note, "No vault build pinned") || !strings.Contains(note, "drops build aa110000…, bb220000…") {
+		t.Fatalf("note %q", note)
+	}
+	// Not fresh: the stored member is carried, no drop.
+	if kept, err := buildPolicy(ctx, client, narrowApp, policyChange{}, noPin); err != nil || docBuilds(t, kept.bytes) != pinOld+","+pinNew {
+		t.Fatalf("carried: err %v", err)
+	}
+	// Narrowing is allowed where the builds-only form is not live.
+	if err := (policyChange{Fresh: true, NarrowConstellation: true}).checkPin("https://cp.example.com"); err != nil {
+		t.Fatal(err)
+	}
+}
