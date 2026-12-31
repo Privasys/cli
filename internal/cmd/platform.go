@@ -14,6 +14,9 @@ import (
 	"github.com/Privasys/cli/internal/output"
 )
 
+// endpointVariable names the platform's address in the environment.
+const endpointVariable = "PRIVASYS_ENDPOINT"
+
 // choosePlatform sets the platform this run talks to, and says where the
 // choice came from: "" for a flag, else the environment or the saved
 // configuration, which a person may have forgotten. In order: --endpoint,
@@ -37,8 +40,8 @@ func choosePlatform(cmd *cobra.Command, cfg *config.Configuration) (from string,
 			cfg.Endpoint = config.TestEndpoint
 		}
 		return "", nil
-	case os.Getenv("PRIVASYS_ENDPOINT") != "":
-		return "PRIVASYS_ENDPOINT", nil
+	case os.Getenv(endpointVariable) != "":
+		return endpointVariable, nil
 	}
 	return "your saved configuration", nil
 }
@@ -80,14 +83,28 @@ func usesPlatform(cmd *cobra.Command) bool {
 
 // platformNote names the platform on stderr when it is not production, so a
 // person never mistakes one for the other, and why it is that one when no flag
-// asked for it. Scripts and agents do not get it.
+// asked for it. Scripts and agents do not get it, unless PRIVASYS_ENDPOINT made
+// this a run for the test platform.
 func platformNote(env *Env) {
-	if env.Quiet || !output.IsTTY(os.Stderr) || !stdoutIsTTY() {
+	if env.Quiet {
+		return
+	}
+	if !output.IsTTY(os.Stderr) || !stdoutIsTTY() {
+		if platformFromEnvironment(env) {
+			fmt.Fprintln(os.Stderr, platformLabel(env.Cfg.Endpoint, env.PlatformFrom))
+		}
 		return
 	}
 	if note := platformLabel(env.Cfg.Endpoint, env.PlatformFrom); note != "" {
 		fmt.Fprintln(os.Stderr, output.Amber(note))
 	}
+}
+
+// platformFromEnvironment reports whether this run is for the test platform
+// because PRIVASYS_ENDPOINT says so: a variable set elsewhere is easy to miss,
+// and it decides which machines the run accepts.
+func platformFromEnvironment(env *Env) bool {
+	return env.PlatformFrom == endpointVariable && config.IsTestEndpoint(env.Cfg.Endpoint)
 }
 
 func platformLabel(endpoint, from string) string {
