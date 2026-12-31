@@ -114,6 +114,13 @@ func UseTest() {
 	use(&Source{Platform: "test", Repo: PrivasysRepo, Asset: TestAsset, Floor: true}, nil)
 }
 
+// TestPlatform reports whether this run is for the test platform (UseTest).
+func TestPlatform() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return active != nil && active.Platform == "test"
+}
+
 // UseNone makes this run trust no vault build.
 func UseNone() { use(nil, nil) }
 

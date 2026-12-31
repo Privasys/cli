@@ -32,7 +32,8 @@ type ManagerParams struct {
 	Bearer       string // the caller's own platform token
 	// MaxBytes caps what is read from the body (0 = no cap).
 	MaxBytes int64
-	// DevImages accepts a dev image (OID 1.2 "dev"): set only for the test
+	// DevImages accepts the test platform: its machines' certificates and a
+	// dev image (OID 1.2 "dev"). Set only for the test
 	// platform (see checkImageProfile).
 	DevImages bool
 }

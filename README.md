@@ -192,7 +192,7 @@ privasys apps attest <app> --format json                    # full result as JSO
 
 ## Configuration & environment
 
-Config lives at `~/.privasys/config.yaml` (named configurations). Global flags: `--prod`, `--test`, `--endpoint`, `--issuer`, `--account`, `--format`, `--json`, `--no-input`, `--quiet`.
+Config lives at `~/.privasys/config.yaml` (named configurations). Global flags: `--prod`, `--test`, `--endpoint`, `--issuer`, `--account`, `--format`, `--json`, `--no-input`, `--quiet`. A run accepts the enclaves and vaults of the production platform only, unless it is for the test platform (`--test`).
 
 ```sh
 privasys config set endpoint https://api.developer.privasys.org

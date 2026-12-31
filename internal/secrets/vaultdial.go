@@ -12,6 +12,7 @@ import (
 	ratls "enclave-os-mini/clients/go/ratls"
 	vault "github.com/Privasys/enclave-vaults-client/go/vault"
 
+	cliratls "github.com/Privasys/cli/internal/ratls"
 	"github.com/Privasys/cli/internal/vaultrelease"
 )
 
@@ -20,6 +21,8 @@ import (
 //   - refuses, before dialling, a vault build that is not a published vault
 //     release of this run's platform (vaultrelease.Check): the MRENCLAVE the
 //     control plane, a record or a flag names is never trusted on its own;
+//   - accepts the production platform's vaults only, or the test platform's
+//     too when the run is for that platform;
 //   - requires the hybrid post-quantum key exchange, which every vault
 //     runtime offers.
 
@@ -42,12 +45,14 @@ func checkVaultBuild(ctx context.Context, opts vault.DialOptions) error {
 }
 
 // checkedOptions are opts for a dial, once they pin a published vault build,
-// with the hybrid group required.
+// with the hybrid group required and the machines of this run's platform.
 func checkedOptions(ctx context.Context, opts vault.DialOptions) (vault.DialOptions, error) {
 	if err := checkVaultBuild(ctx, opts); err != nil {
 		return vault.DialOptions{}, err
 	}
 	opts.KeyExchange = ratls.KeyExchangeRequireHybrid
+	opts.AcceptDevelopmentFleet = vaultrelease.TestPlatform()
+	opts.Connect = cliratls.Dial
 	return opts, nil
 }
 

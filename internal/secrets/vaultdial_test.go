@@ -107,6 +107,28 @@ func TestVaultDialsRefuseAnUntrustedBuild(t *testing.T) {
 	}
 }
 
+// A vault dial accepts the test platform's machines only in a run for that
+// platform; a production, private or unset one does not.
+func TestVaultDialsAcceptTheRunsPlatform(t *testing.T) {
+	saved := vaultBuildCheck
+	t.Cleanup(func() { vaultBuildCheck = saved; vaultrelease.UseNone() })
+	vaultBuildCheck = func(context.Context, string) (string, error) { return "published", nil }
+	pinned := vault.DialOptions{VaultPolicy: &ratls.VerificationPolicy{TEE: ratls.TeeTypeSGX, MRENCLAVE: make([]byte, 32)}}
+	for _, c := range []struct {
+		name string
+		use  func()
+		want bool
+	}{
+		{"test", vaultrelease.UseTest, true}, {"production", vaultrelease.UseProduction, false}, {"none", vaultrelease.UseNone, false},
+	} {
+		c.use()
+		opts, err := checkedOptions(context.Background(), pinned)
+		if err != nil || opts.AcceptDevelopmentFleet != c.want || opts.KeyExchange != ratls.KeyExchangeRequireHybrid || opts.Connect == nil {
+			t.Errorf("%s: %+v, %v", c.name, opts, err)
+		}
+	}
+}
+
 // The wrappers use the real check unless a test stands in for it, and with no
 // platform source it refuses.
 func TestVaultDialsUseTheReleaseCheck(t *testing.T) {

@@ -55,6 +55,10 @@ func TestEndpointOptions(t *testing.T) {
 	if o := (endpoint{}).options(); o.Trust != rc.TrustFleet || o.Attestation != rc.AttestationDeterministic || o.Context != nil {
 		t.Errorf("options without a challenge = %+v", o)
 	}
+	// Production only, unless the call is for the test platform.
+	if (endpoint{}).options().AcceptDevelopmentFleet || !(endpoint{devImages: true}).options().AcceptDevelopmentFleet {
+		t.Error("the test platform's machines do not follow devImages")
+	}
 	// Every enclave runtime offers the hybrid post-quantum group, so the CLI
 	// requires it.
 	if o.KeyExchange != rc.KeyExchangeRequireHybrid {

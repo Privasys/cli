@@ -176,6 +176,9 @@ func directTable(r *ratls.Result) output.Table {
 	if r.KeyExchangeGroup != "" {
 		rows = append(rows, []string{"key exchange", r.KeyExchangeGroup})
 	}
+	if r.TestPlatformAccepted {
+		rows = append(rows, []string{"platform", "test platform accepted"})
+	}
 	rows = append(rows, [][]string{
 		{"quote type", r.QuoteType},
 		{"challenged", fmt.Sprintf("%t", r.Challenged)},

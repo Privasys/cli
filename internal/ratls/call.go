@@ -34,7 +34,8 @@ type CallParams struct {
 	// Pin is required: the host's recorded measurements, the app id and the
 	// running version's code hash the serving leaf must carry (PinFor).
 	Pin *AppPin
-	// DevImages accepts a dev image (OID 1.2 "dev"): set only for the test
+	// DevImages accepts the test platform: its machines' certificates and a
+	// dev image (OID 1.2 "dev"). Set only for the test
 	// platform (see checkImageProfile).
 	DevImages bool
 	// Warn, when set, is told about the verified app before the request is

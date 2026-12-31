@@ -37,11 +37,14 @@ type Result struct {
 	// KeyExchangeGroup is the negotiated TLS key-exchange group, e.g.
 	// X25519MLKEM768 (hybrid post-quantum).
 	KeyExchangeGroup string `json:"key_exchange_group,omitempty"`
-	Challenged       bool   `json:"challenged"`
-	NonceHex         string `json:"nonce_hex,omitempty"`
-	QuoteType        string `json:"quote_type"`
-	QuoteOID         string `json:"quote_oid"`
-	ReportDataHex    string `json:"report_data_hex,omitempty"`
+	// TestPlatformAccepted is true when the test platform's machines were
+	// accepted as well as production's. It does not say which this one is.
+	TestPlatformAccepted bool   `json:"test_platform_accepted,omitempty"`
+	Challenged           bool   `json:"challenged"`
+	NonceHex             string `json:"nonce_hex,omitempty"`
+	QuoteType            string `json:"quote_type"`
+	QuoteOID             string `json:"quote_oid"`
+	ReportDataHex        string `json:"report_data_hex,omitempty"`
 	// Measurement is what the quote says the enclave booted.
 	Measurement *MeasurementInfo `json:"measurement,omitempty"`
 	// AppChecked is true when the evidence was also checked against the app's
@@ -126,7 +129,8 @@ type Params struct {
 	// (hex, matched by the attestation server and the SDK against the platform
 	// identity of the verified evidence). Needs AttServerURL.
 	AllowedPlatformIDs []string
-	// DevImages accepts a dev image (OID 1.2 "dev"): set only for the test
+	// DevImages accepts the test platform: its machines' certificates and a
+	// dev image (OID 1.2 "dev"). Set only for the test
 	// platform (see checkImageProfile).
 	DevImages bool
 }
@@ -171,18 +175,19 @@ func Verify(ctx context.Context, p Params) (*Result, error) {
 	if p.Port == 0 {
 		p.Port = 443
 	}
-	client, err := connect(endpoint{host: p.Host, port: p.Port, serverName: p.ServerName, challenge: p.Challenge, timeout: 20 * time.Second})
+	client, err := connect(endpoint{host: p.Host, port: p.Port, serverName: p.ServerName, challenge: p.Challenge, timeout: 20 * time.Second, devImages: p.DevImages})
 	if err != nil {
 		return nil, err
 	}
 	defer client.Close()
 
 	res := &Result{
-		Host:             fmt.Sprintf("%s:%d", p.Host, p.Port),
-		TLSVersion:       client.TLSVersion(),
-		CipherSuite:      client.CipherSuite(),
-		KeyExchangeGroup: client.KeyExchangeGroup(),
-		Challenged:       len(p.Challenge) > 0,
+		Host:                 fmt.Sprintf("%s:%d", p.Host, p.Port),
+		TLSVersion:           client.TLSVersion(),
+		CipherSuite:          client.CipherSuite(),
+		KeyExchangeGroup:     client.KeyExchangeGroup(),
+		Challenged:           len(p.Challenge) > 0,
+		TestPlatformAccepted: client.TestPlatformAccepted(),
 	}
 	if ev := client.Evidence(); ev != nil && len(ev.Context) > 0 {
 		res.NonceHex = hex.EncodeToString(ev.Context)
