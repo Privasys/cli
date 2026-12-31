@@ -107,6 +107,7 @@ winget:
     publisher: Privasys
     publisher_url: https://privasys.org
     publisher_support_url: https://github.com/Privasys/cli/issues
+    privacy_url: https://privasys.org/legal/privacy/
     homepage: https://privasys.org
     short_description: Deploy and verify confidential apps from your terminal or your agent
     description: |-
