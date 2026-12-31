@@ -41,22 +41,44 @@ func checkVaultBuild(ctx context.Context, opts vault.DialOptions) error {
 	return nil
 }
 
-// dialVault is vault.Dial for a published vault build, with the hybrid group
-// required.
-func dialVault(ctx context.Context, reg vault.VaultRegistration, opts vault.DialOptions) (*vault.Client, error) {
+// checkedOptions are opts for a dial, once they pin a published vault build,
+// with the hybrid group required.
+func checkedOptions(ctx context.Context, opts vault.DialOptions) (vault.DialOptions, error) {
 	if err := checkVaultBuild(ctx, opts); err != nil {
-		return nil, err
+		return vault.DialOptions{}, err
 	}
 	opts.KeyExchange = ratls.KeyExchangeRequireHybrid
+	return opts, nil
+}
+
+// dialVault is vault.Dial with checkedOptions.
+func dialVault(ctx context.Context, reg vault.VaultRegistration, opts vault.DialOptions) (*vault.Client, error) {
+	opts, err := checkedOptions(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
 	return vault.Dial(ctx, reg, opts)
 }
 
-// newStaticConstellation is vault.NewStaticConstellation for a published vault
-// build, with the hybrid group required on each dial.
-func newStaticConstellation(ctx context.Context, endpoints []string, opts vault.DialOptions) (*vault.Constellation, error) {
-	if err := checkVaultBuild(ctx, opts); err != nil {
+// reshareThresholdKey is vault.ReshareThresholdKey with checkedOptions for the
+// key's current vaults and for the new ones.
+func reshareThresholdKey(ctx context.Context, p vault.ReshareParams) (*vault.ThresholdKey, error) {
+	var err error
+	if p.HomeDial, err = checkedOptions(ctx, p.HomeDial); err != nil {
 		return nil, err
 	}
-	opts.KeyExchange = ratls.KeyExchangeRequireHybrid
+	if p.TargetDial, err = checkedOptions(ctx, p.TargetDial); err != nil {
+		return nil, err
+	}
+	return vault.ReshareThresholdKey(ctx, p)
+}
+
+// newStaticConstellation is vault.NewStaticConstellation with checkedOptions on
+// each dial.
+func newStaticConstellation(ctx context.Context, endpoints []string, opts vault.DialOptions) (*vault.Constellation, error) {
+	opts, err := checkedOptions(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
 	return vault.NewStaticConstellation(endpoints, opts), nil
 }

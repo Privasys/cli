@@ -22,7 +22,7 @@ import (
 // No file of the CLI dials a vault but through vaultdial.go, which checks the
 // vault build and requires the hybrid post-quantum key exchange.
 func TestVaultDialsGoThroughVaultdial(t *testing.T) {
-	direct := regexp.MustCompile(`\bvault\.(Dial|NewStaticConstellation|NewConstellation)\(`)
+	direct := regexp.MustCompile(`\bvault\.(Dial|NewStaticConstellation|NewConstellation|ReshareThresholdKey)\(`)
 	root := filepath.Join("..", "..")
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -42,7 +42,7 @@ func TestVaultDialsGoThroughVaultdial(t *testing.T) {
 			return err
 		}
 		if loc := direct.FindIndex(b); loc != nil {
-			t.Errorf("%s dials a vault directly at byte %d: use dialVault / newStaticConstellation", p, loc[0])
+			t.Errorf("%s dials a vault directly at byte %d: use dialVault, newStaticConstellation or reshareThresholdKey", p, loc[0])
 		}
 		return nil
 	})
@@ -75,7 +75,10 @@ func TestVaultDialsRefuseAnUntrustedBuild(t *testing.T) {
 	if _, err := newStaticConstellation(ctx, []string{"127.0.0.1:1"}, pinned); !errors.Is(err, refuse) {
 		t.Fatalf("newStaticConstellation: %v", err)
 	}
-	if len(asked) != 2 || asked[0] != "ab"+strings.Repeat("00", 31) {
+	if _, err := reshareThresholdKey(ctx, vault.ReshareParams{HomeDial: pinned, TargetDial: pinned}); !errors.Is(err, refuse) {
+		t.Fatalf("reshareThresholdKey: %v", err)
+	}
+	if len(asked) != 3 || asked[0] != "ab"+strings.Repeat("00", 31) {
 		t.Fatalf("checked %q", asked)
 	}
 
@@ -88,7 +91,18 @@ func TestVaultDialsRefuseAnUntrustedBuild(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if len(asked) != 2 {
+	// A renewal checks the new vaults too, before it dials the old ones.
+	vaultBuildCheck = func(_ context.Context, m string) (string, error) {
+		if strings.HasPrefix(m, "ab") {
+			return "published", nil
+		}
+		return "", refuse
+	}
+	other := vault.DialOptions{VaultPolicy: &ratls.VerificationPolicy{TEE: ratls.TeeTypeSGX, MRENCLAVE: make([]byte, 32)}}
+	if _, err := reshareThresholdKey(ctx, vault.ReshareParams{HomeDial: pinned, TargetDial: other}); !errors.Is(err, refuse) {
+		t.Fatalf("reshareThresholdKey to an unpublished build: %v", err)
+	}
+	if len(asked) != 3 {
 		t.Fatal("an unpinned dial reached the build check")
 	}
 }

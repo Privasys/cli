@@ -178,7 +178,7 @@ func RenewThresholdKeyInVault(ctx context.Context, p ThresholdRenewParams) (*Thr
 		return nil, fmt.Errorf("threshold %d is more than the target constellation's %d vaults", t, n)
 	}
 	inPlace := home.ID == target.ID
-	key, err := vault.ReshareThresholdKey(ctx, vault.ReshareParams{
+	key, err := reshareThresholdKey(ctx, vault.ReshareParams{
 		Handle: handle, Grant: grant, Threshold: t,
 		Home: home.Endpoints, HomeDial: homeDial, HomeToken: homeTok,
 		Target: target.Endpoints,
