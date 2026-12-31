@@ -183,7 +183,7 @@ func TestDomainsShowTheRecordOnceIssued(t *testing.T) {
 	cmd.SetOut(&out)
 	err := showDomains(cmd, &Env{Format: "table"}, map[string]interface{}{"domains": []interface{}{map[string]interface{}{
 		"hostname": "a.example.com", "direct": map[string]interface{}{"issued": true, "caa_record": "a.example.com. CAA 0 issue x"},
-	}}})
+	}}}, nil)
 	if err != nil || !strings.Contains(out.String(), "a.example.com. CAA 0 issue x") {
 		t.Errorf("%v: %q", err, out.String())
 	}

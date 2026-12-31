@@ -16,9 +16,9 @@ func (c *Client) ListAppDomains(ctx context.Context, appID string) (map[string]i
 	return out, nil
 }
 
-// SetAppDomainMode switches where a claimed hostname's TLS ends: "direct"
-// (in the enclave) or "alias" (at the gateway). domain is the hostname or
-// the claim's id.
+// SetAppDomainMode switches a claimed hostname on: "direct", its TLS ends in the
+// enclave. The platform has no other mode. domain is the hostname or the
+// claim's id.
 func (c *Client) SetAppDomainMode(ctx context.Context, appID, domain, mode string) (map[string]interface{}, error) {
 	var out map[string]interface{}
 	body := map[string]string{"mode": mode}

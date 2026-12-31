@@ -548,13 +548,13 @@ func platformTools() []tool {
 		},
 		{
 			Name: "apps_domains",
-			Description: "The app owner's own hostnames in front of the app. action: list (each hostname, its mode and, for direct mode, the CAA record and certificate status), add (claim a hostname; returns the TXT record that proves it), verify (check the TXT proof now), remove (DESTRUCTIVE: release it, and the app stops answering on it; confirm with the human first), mode (switch where TLS ends: direct, in the enclave with its own certificate, or alias, at the gateway). " +
-				"Direct mode needs the hostname in the app's signed policy (privasys apps policy approve --domains, a wallet approval) and a CAA record on the hostname pinning the enclave's ACME account; a refused switch returns the exact record to publish.",
+			Description: "The app owner's own hostnames in front of the app. action: list (each hostname, its mode and, for direct mode, the CAA record and certificate status), add (claim a hostname; returns the TXT record that proves it), verify (check the TXT proof now), remove (DESTRUCTIVE: release it, and the app stops answering on it; confirm with the human first), mode (direct: switch the hostname on; its TLS ends in the enclave, with its own certificate). A claimed hostname is served only once it is direct. " +
+				"Direct mode needs the hostname in the app's signed policy (privasys apps policy approve --domains, a wallet approval) and a CAA record on the hostname pinning the enclave's ACME account; a refused switch returns the exact record to publish. Point the hostname at the platform with an A record carrying the address of dns.a_target, never a CNAME: a CAA record cannot sit beside one. The CAA record also applies to every name under the hostname that has no CAA record of its own.",
 			Schema: obj(map[string]interface{}{
 				"app_id":   strProp("the app id"),
 				"action":   enumProp("list, add, verify, remove (DESTRUCTIVE: the app stops answering on the hostname; confirm with the human), or mode", "list", "add", "verify", "remove", "mode"),
 				"hostname": strProp("the hostname (all actions but list)"),
-				"mode":     enumProp("direct or alias (action mode)", "direct", "alias"),
+				"mode":     enumProp("direct (action mode)", "direct"),
 			}, "app_id", "action"),
 			Handler: func(ctx context.Context, d Deps, args map[string]interface{}) (interface{}, error) {
 				id, err := requireStr(args, "app_id")
